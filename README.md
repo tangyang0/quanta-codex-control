@@ -1,3 +1,7 @@
+# Quanta Codex Control
+
+Control Quanta wheeled and desktop dual-arm robots with Codex. Plan motions, rehearse tasks offline, and run joint control at 200 Hz on the robot.
+
 # Quanta X1 Pro 双臂控制
 
 本项目从 19.42 g 称重演示中提取控制程序，适用于同型号设备的迁移起点。新封装通过离线测试，尚未在第二台机器人上试机。
