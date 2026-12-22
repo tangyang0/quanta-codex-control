@@ -80,9 +80,9 @@
   "ssh_alias": "quanta-desktop",
   "camera_url": "http://127.0.0.1:8088/api/camera/",
   "motion": {
-    "tcp_mps": 0.05,
-    "joint_rad_s": 0.25,
-    "joint_rad_s2": 1.0,
+    "tcp_mps": 0.3,
+    "joint_rad_s": 1.12,
+    "joint_rad_s2": 3.91,
     "grip_max": 0.31,
     "mode9": false
   },

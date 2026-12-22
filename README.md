@@ -31,9 +31,9 @@ rehearse.py 用历史起点生成两批投料、提盒、倾倒、放回和收�
 | 配置 | SDK 型号 | 默认 SSH 别名 | 初始规划峰值 | 原厂回零 |
 |---|---|---|---|---|
 | wheeled | EX001 (2) | Quanta_X1_Pro | 0.30 m/s | Mode 9 |
-| desktop | DESKTOP (3) | quanta-desktop | 0.05 m/s | 待验证，默认禁用 |
+| desktop | DESKTOP (3) | quanta-desktop | 0.30 m/s | 待验证，默认禁用 |
 
-型号来自本项目 sdk_descriptor.pb 和厂家 SDK 1.1.1。自变量[桌面主从套装](https://www.x2robot.cn/product/6a746fc400090d7c1dcb0a0d)使用 EX001 六轴臂。设备实际型号以 System.GetModelType 为准。两套均默认禁止运动。使用旧项目的 config/local.json 不会自动启用。
+括号内数字是厂家 SDK 对机型的编码，同型号设备共用该值。型号来自本项目 sdk_descriptor.pb 和厂家 SDK 1.1.1。自变量[桌面主从套装](https://www.x2robot.cn/product/6a746fc400090d7c1dcb0a0d)使用 EX001 六轴臂。设备实际型号以 System.GetModelType 为准。两套均默认禁止运动。使用旧项目的 config/local.json 不会自动启用。
 
 ```bash
 # 本机离线检查，任选一条
@@ -46,7 +46,7 @@ rehearse.py 用历史起点生成两批投料、提盒、倾倒、放回和收�
 
 每端为需要的机型复制 config/机型.json 为 config/机型.local.json，保留完整文件。两端保持几何与限值一致，本机可单独设置 ssh_alias 或用 --host 覆盖。仅机器人端开启运动。SDK 型号不符会在心跳和切模式之前退出。计划也必须携带相同 profile。
 
-桌面容器名、基座位置和朝向留空，首轮诊断会列出容器。确认 sdk、tools 和启用 Mode 9 时的 client 容器、控制器名、camera_url。工具偏移及限位暂沿用历史六轴参考值，须按实机修正。桌面速度参数是初次调试预设。两种配置均假定同一套 SDK、ROS 话题、环境脚本、六轴连杆和 MoveIt 接口。若现场部署不同，需先适配。桌面回零验证后才在两端打开 motion.mode9。
+桌面容器名、基座位置和朝向留空，首轮诊断会列出容器。确认 sdk、tools 和启用 Mode 9 时的 client 容器、控制器名、camera_url。工具偏移及限位暂沿用历史六轴参考值，须按实机修正。两种机型使用相同的运动规划限制。两种配置均假定同一套 SDK、ROS 话题、环境脚本、六轴连杆和 MoveIt 接口。若现场部署不同，需先适配。桌面回零验证后才在两端打开 motion.mode9。
 
 ## 第二台机器人
 
@@ -87,6 +87,6 @@ cp -n config/desktop.json config/desktop.local.json
 | arm | 0 左臂，1 右臂，每段计划只动一臂，回零例外 |
 | parts | 有序动作列表。轨迹项为 [动作名, [[速度 m/s, 六关节目标 rad], ...]]，夹爪项为 [动作名, SDK 开度]。末项可用 ["home", 0] 请求双臂 Mode 9 |
 
-client.py 自动绑定本轮令牌，不重发失败计划。服务端启动及执行会改变设备状态。轮式运动目标峰值 0.30 m/s，关节规划 1.12 rad/s，加速度规划 3.91 rad/s²，夹爪开合各 0.5 s。反馈 worker 每个话题最多约 50 Hz，200 Hz 控制循环复用最新样本。默认 SDK 开度指令限定 0–0.31，未换算为毫米。回零前要先撤到近零位，home.py 使用原厂到位服务。日志由标准输出及机器人 logs/ticks.log 提供。
+client.py 自动绑定本轮令牌，不重发失败计划。服务端启动及执行会改变设备状态。两种机型运动目标峰值 0.30 m/s，关节规划 1.12 rad/s，加速度规划 3.91 rad/s²，夹爪开合各 0.5 s。反馈 worker 每个话题最多约 50 Hz，200 Hz 控制循环复用最新样本。默认 SDK 开度指令限定 0–0.31，未换算为毫米。回零前要先撤到近零位，home.py 使用原厂到位服务。日志由标准输出及机器人 logs/ticks.log 提供。
 
 可选录像在机器人端新的空目录运行项目的 backup.py --profile desktop 或指定 wheeled，通过 curl 采集 front、left、right，创建 end 文件停止。输出 MJPEG 和接收时间戳 CSV。原 Demo 的后期合成和特定时段剪辑未包含在本仓库。
