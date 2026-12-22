@@ -1,3 +1,9 @@
+import argparse
+from settings import profile, MODELS
+
+cli = argparse.ArgumentParser()
+cli.add_argument("--profile", required=True, choices=MODELS)
+url = profile(name=cli.parse_args().profile)["camera_url"]
 import subprocess as sp, time, threading, os
 from pathlib import Path
 
@@ -13,7 +19,7 @@ def read(k):
                     "5",
                     "--speed-limit",
                     "100",
-                    "http://127.0.0.1:8088/api/camera/" + k,
+                    url + k,
                 ],
                 stdout=sp.PIPE,
             )

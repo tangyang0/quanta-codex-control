@@ -9,7 +9,7 @@ example = ROOT / "examples/weigh"
 
 
 def rehearse():
-    arms = json.loads((ROOT / "config/example.json").read_text())["arms"]
+    arms = json.loads((ROOT / "config/wheeled.json").read_text())["arms"]
     starts = json.loads((example / "starts.json").read_text())
     with tempfile.TemporaryDirectory() as tmp:
         for name, start in starts.items():

@@ -33,6 +33,21 @@
         1.57,
         1.4,
         1.745
+      ],
+      "base_xyz": [
+        0.192,
+        0.266,
+        0.8755
+      ],
+      "base_rpy": [
+        0,
+        0,
+        0
+      ],
+      "tool_xyz": [
+        0.217,
+        0,
+        -0.01
       ]
     },
     "right": {
@@ -59,7 +74,39 @@
         1.57,
         1.4,
         1.745
+      ],
+      "base_xyz": [
+        0.192,
+        -0.266,
+        0.8755
+      ],
+      "base_rpy": [
+        0,
+        0,
+        0
+      ],
+      "tool_xyz": [
+        0.217,
+        0,
+        -0.01
       ]
     }
+  },
+  "profile": "wheeled",
+  "ssh_alias": "Quanta_X1_Pro",
+  "camera_url": "http://127.0.0.1:8088/api/camera/",
+  "motion": {
+    "tcp_mps": 0.3,
+    "joint_rad_s": 1.12,
+    "joint_rad_s2": 3.91,
+    "grip_max": 0.31,
+    "mode9": true
+  },
+  "controllers": {
+    "left_arm_joint": "left_arm_joint_controller",
+    "right_arm_joint": "right_arm_joint_controller",
+    "left_gripper": "left_gripper_controller",
+    "right_gripper": "right_gripper_controller",
+    "safety": "safety_controller"
   }
 }

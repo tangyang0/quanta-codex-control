@@ -52,10 +52,17 @@ def vendor_home(source, stopping, sdk):
 
 
 from planning import validate, path, feedback
-from settings import profile, ROOT as root
+from settings import profile, ROOT as root, select as select_robot, verify_model, MODELS
 
-if __name__ != "__main__" or sys.argv[1:] != ["--live"] or not __debug__:
+if (
+    __name__ != "__main__"
+    or len(sys.argv) != 3
+    or sys.argv[1] != "--live"
+    or sys.argv[2] not in MODELS
+    or not __debug__
+):
     raise SystemExit("Live server requires --live and a verified robot-local profile")
+select_robot(sys.argv[2])
 cfg = profile(live=True)
 (root / "logs").mkdir(exist_ok=True)
 (Path.home() / ".dreamlabs").mkdir(exist_ok=True)
@@ -103,6 +110,7 @@ with ExitStack() as e:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     sdk = SDK()
     e.callback(sdk.close)
+    verify_model(sdk, cfg)
     subs = {}
     for k in ("left_arm", "right_arm", "left_gripper", "right_gripper"):
         subs[k] = JointStream(sdk, f"/{k}/joint_states")
@@ -175,12 +183,17 @@ with ExitStack() as e:
             "xr.sdk.ManipulatorControlModeParam",
         )
         required = {
-            "right_arm_joint_controller",
-            "right_gripper_controller",
-            "left_arm_joint_controller",
-            "left_gripper_controller",
-            "safety_controller",
+            cfg["controllers"][key]
+            for key in (
+                "left_arm_joint",
+                "right_arm_joint",
+                "left_gripper",
+                "right_gripper",
+                "safety",
+            )
         }
+        if len(required) != 5 or not all(required):
+            raise ValueError("Invalid controller mapping")
         mode("System", "SetWorkMode", "xr.sdk.RobotModeParam", 3)
         mode(*motion_mode, 1)
         missing = required - active_controllers()
@@ -315,7 +328,7 @@ with ExitStack() as e:
         seen = set()
         for name, steps in plan["parts"]:
             if isinstance(steps, list):
-                p = path(q, steps, cfg["arms"][side.lower()])
+                p = path(q, steps, cfg["arms"][side.lower()], cfg["motion"])
                 q = p[-1]
                 a = np.tile(start, (len(p), 1))
                 a[:, sl] = p
@@ -344,6 +357,7 @@ with ExitStack() as e:
                         left_start=start[:6].tolist(),
                         right_start=start[6:].tolist(),
                         positions=audit,
+                        arms=cfg["arms"],
                     )
                 ),
                 text=True,
@@ -399,7 +413,7 @@ with ExitStack() as e:
             or plan.get("reference_only", False)
         ):
             raise RuntimeError("Wrong request token or archived trajectory")
-        validate(plan)
+        validate(plan, cfg)
         sess.check()
         if execute(plan):
             break

@@ -3,6 +3,7 @@
 import argparse, json, re, subprocess, sys
 from pathlib import Path
 from planning import validate
+from settings import profile, MODELS
 
 
 def encode(plan, ready):
@@ -21,9 +22,13 @@ def encode(plan, ready):
 
 def main():
     cli = argparse.ArgumentParser()
-    cli.add_argument("--live", required=True, metavar="SSH_ALIAS")
+    cli.add_argument("--profile", choices=MODELS, required=True)
+    cli.add_argument("--live", action="store_true", required=True)
+    cli.add_argument("--host")
     args = cli.parse_args()
-    if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", args.live):
+    c = profile(name=args.profile)
+    host = args.host or c["ssh_alias"]
+    if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", host):
         cli.error("Expected SSH alias")
     cmd = [
         "ssh",
@@ -34,8 +39,9 @@ def main():
         "ServerAliveInterval=3",
         "-o",
         "ServerAliveCountMax=2",
-        args.live,
-        "cd ~/quanta-codex-control && OPENBLAS_NUM_THREADS=1 exec .venv/bin/python -u server.py --live",
+        host,
+        "cd ~/quanta-codex-control && OPENBLAS_NUM_THREADS=1 exec .venv/bin/python -u server.py --live "
+        + args.profile,
     ]
     with subprocess.Popen(
         cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
@@ -49,6 +55,7 @@ def main():
                 print("exit", file=p.stdin, flush=True)
                 break
             data = json.loads(Path(filename).read_text())
+            validate(data, c)
             print(encode(data, line.strip()), file=p.stdin, flush=True)
     return p.returncode
 

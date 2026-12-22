@@ -6,7 +6,7 @@ import socket
 import subprocess
 import urllib.request
 from contextlib import ExitStack
-from settings import profile
+from settings import containers_ready, profile, select, MODELS, verify_model, identify
 from robot_sdk.quanta_sdk import SDK, JointStream
 from planning import feedback
 
@@ -15,6 +15,14 @@ def inspect_robot(c):
     with ExitStack() as stack:
         sdk = SDK()
         stack.callback(sdk.close)
+        print("Model confirmed", verify_model(sdk, c))
+        if not containers_ready(c):
+            subprocess.run(
+                ["docker", "ps", "--format", "{{.Names}}"], check=True, timeout=10
+            )
+            raise SystemExit(
+                "Complete container mapping in config/" + c["profile"] + ".local.json"
+            )
         result = sdk.call(
             "RobotStatus",
             "GetRobotStatus",
@@ -46,6 +54,8 @@ def inspect_robot(c):
             ],
         ),
     ]:
+        if role == "client" and not c["motion"]["mode9"]:
+            continue
         names = subprocess.check_output(
             ["docker", "exec", c["containers"][role], "bash", "-lc", query],
             text=True,
@@ -57,9 +67,7 @@ def inspect_robot(c):
             print("Found", service)
     for k in ("front", "left", "right"):
         try:
-            with urllib.request.urlopen(
-                "http://127.0.0.1:8088/api/camera/" + k, timeout=3
-            ) as stream:
+            with urllib.request.urlopen(c["camera_url"] + k, timeout=3) as stream:
                 print(k, "JPEG" if b"\xff\xd8" in stream.read(4096) else "check format")
         except OSError as exc:
             print("Optional camera unavailable", k, exc)
@@ -68,9 +76,27 @@ def inspect_robot(c):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--robot", action="store_true")
+    parser.add_argument("--profile", choices=MODELS)
+    parser.add_argument("--identify", action="store_true")
     opts = parser.parse_args()
+    if opts.identify:
+        sdk = SDK()
+        try:
+            actual = identify(sdk)
+            print(
+                "SDK model",
+                actual,
+                next((k for k, v in MODELS.items() if v == actual), "unsupported"),
+            )
+        finally:
+            sdk.close()
+        raise SystemExit()
+    if opts.robot and not opts.profile:
+        parser.error("--robot needs --profile")
+    if opts.profile:
+        select(opts.profile)
     c = profile()
-    print("Host", socket.gethostname(), "containers", c["containers"])
+    print(c["profile"], "Host", socket.gethostname(), "containers", c["containers"])
     if opts.robot:
         inspect_robot(c)
     else:

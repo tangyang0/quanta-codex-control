@@ -8,3 +8,4 @@ runs/
 *.mjpg
 *.csv
 *.mp4
+config/*.local.json

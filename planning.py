@@ -25,12 +25,16 @@ def vector(q, n):
     return a
 
 
-def validate(plan):
+def validate(plan, c=None):
+    if c is not None and plan.get("profile") != c["profile"]:
+        raise ValueError("Plan profile mismatch")
     if type(plan["arm"]) != int or plan["arm"] not in (0, 1) or not plan["parts"]:
         raise ValueError("Invalid arm or empty plan")
     vector(plan["start"], 12)
     for i, (name, steps) in enumerate(plan["parts"]):
         if name == "home":
+            if c and c["motion"]["mode9"] is not True:
+                raise ValueError("Mode 9 not verified")
             if i != len(plan["parts"]) - 1 or steps != 0:
                 raise ValueError("Homing must be final")
         elif isinstance(steps, list):
@@ -40,7 +44,9 @@ def validate(plan):
                 if type(v) not in (int, float) or not 0.001 <= v <= FREE_AIR_MPS:
                     raise ValueError("Invalid speed")
                 vector(q, 6)
-        elif type(steps) not in (int, float) or not 0 <= steps <= 0.31:
+        elif type(steps) not in (int, float) or not 0 <= steps <= (
+            c["motion"]["grip_max"] if c else 0.31
+        ):
             raise ValueError("Unknown action or gripper target")
 
 
@@ -48,20 +54,22 @@ def ticks(dt):
     return int(np.ceil(dt * HZ - 1e-9))
 
 
-def path(q, steps, bounds):
+def path(q, steps, bounds, motion=None):
+    arm = bounds if "base_xyz" in bounds else None
+    motion = motion or dict(tcp_mps=0.30, joint_rad_s=1.12, joint_rad_s2=3.91)
     out = [q]
     for v, r in steps:
         r = np.array(r)
         d = max(abs(r - q))
         if d < 1e-6:
             continue
-        p = np.array([fk(g)[0] for g in np.linspace(q, r, 11)])
+        p = np.array([fk(g, arm)[0] for g in np.linspace(q, r, 11)])
         dt = max(
             0.065,
             10
             * np.linalg.norm(np.diff(p, axis=0), axis=1).max()
-            / min(v, FREE_AIR_MPS),
-            d / 1.12,
+            / min(v, motion["tcp_mps"]),
+            d / motion["joint_rad_s"],
         )
         if len(out) + ticks(dt) > 120000:
             raise ValueError("Path too long")
@@ -78,7 +86,7 @@ def path(q, steps, bounds):
             mode="nearest",
             truncate=3,
         )
-        if np.abs(np.diff(y, 2, axis=0)).max() * HZ**2 < 3.91:
+        if np.abs(np.diff(y, 2, axis=0)).max() * HZ**2 < motion["joint_rad_s2"]:
             break
     else:
         raise RuntimeError("acceleration")

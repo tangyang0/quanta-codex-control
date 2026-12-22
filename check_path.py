@@ -22,8 +22,8 @@ def check(node, request_data):
     if not states:
         raise RuntimeError("No joint feedback for path validation")
     measured = dict(zip(states[-1].name, states[-1].position))
-    right = [f"right_arm_joint{i}" for i in range(1, 7)]
-    left = [f"left_arm_joint{i}" for i in range(1, 7)]
+    right = request_data["arms"]["right"]["joint_names"]
+    left = request_data["arms"]["left"]["joint_names"]
     for names, side in ((right, "right"), (left, "left")):
         planned = request_data[f"{side}_start"]
         if any(
@@ -53,7 +53,7 @@ def check(node, request_data):
             contacts = [(c.contact_body_1, c.contact_body_2) for c in result.contacts]
             raise RuntimeError(f"Invalid robot state at sample {index}: {contacts}")
     print(
-        f"Path checked with current right-arm pose: {len(positions)} samples",
+        f"Path checked with current joint feedback: {len(positions)} samples",
         flush=True,
     )
 
