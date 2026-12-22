@@ -1,0 +1,65 @@
+{
+  "hostname": "",
+  "motion_enabled": false,
+  "geometry_verified": false,
+  "scene_verified": false,
+  "containers": {
+    "sdk": "ex001-sdk_server-1",
+    "tools": "ex001-tools-1",
+    "client": "ex001-robot_client-1"
+  },
+  "arms": {
+    "left": {
+      "joint_names": [
+        "left_arm_joint1",
+        "left_arm_joint2",
+        "left_arm_joint3",
+        "left_arm_joint4",
+        "left_arm_joint5",
+        "left_arm_joint6"
+      ],
+      "lower": [
+        -2.792,
+        0.0,
+        -2.7925,
+        -1.57,
+        -1.4,
+        -1.745
+      ],
+      "upper": [
+        2.792,
+        3.44,
+        0.0,
+        1.57,
+        1.4,
+        1.745
+      ]
+    },
+    "right": {
+      "joint_names": [
+        "right_arm_joint1",
+        "right_arm_joint2",
+        "right_arm_joint3",
+        "right_arm_joint4",
+        "right_arm_joint5",
+        "right_arm_joint6"
+      ],
+      "lower": [
+        -2.792,
+        0.0,
+        -2.7925,
+        -1.57,
+        -1.4,
+        -1.745
+      ],
+      "upper": [
+        2.792,
+        3.44,
+        0.0,
+        1.57,
+        1.4,
+        1.745
+      ]
+    }
+  }
+}

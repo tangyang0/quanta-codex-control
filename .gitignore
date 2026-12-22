@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.log
+.env*
+config/local.json
+logs/
+runs/
+*.mjpg
+*.csv
+*.mp4
