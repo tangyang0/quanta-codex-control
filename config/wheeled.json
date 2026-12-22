@@ -1,8 +1,6 @@
 {
   "hostname": "",
   "motion_enabled": false,
-  "geometry_verified": false,
-  "scene_verified": false,
   "containers": {
     "sdk": "ex001-sdk_server-1",
     "tools": "ex001-tools-1",

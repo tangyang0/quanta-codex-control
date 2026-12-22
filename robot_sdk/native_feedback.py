@@ -1,4 +1,4 @@
-from settings import profile
+from settings import container, profile
 """Host-side cache for one container ROS subscriber, shared by both arms."""
 import json
 from pathlib import Path
@@ -20,7 +20,7 @@ class Feedback:
         self.closed = False
         (ROOT.parent / "logs").mkdir(parents=True, exist_ok=True)
         self.log = (ROOT.parent / "logs" / "feedback.stderr.log").open("a")
-        self.process = subprocess.Popen(["docker", "exec", "-i", profile()["containers"]["sdk"],
+        self.process = subprocess.Popen(["docker", "exec", "-i", container(profile(), "sdk"),
             "/opt/xr/setup_env.sh", "python3", "-u", "-c", (ROOT / "ros_feedback.py").read_text()],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True,
             start_new_session=True)

@@ -1,6 +1,5 @@
-import json, socket, os
+import json, socket, os, subprocess, re
 from pathlib import Path
-import numpy as np
 
 ROOT = Path(__file__).resolve().parent
 MODELS = {"wheeled": 2, "desktop": 3}
@@ -29,6 +28,14 @@ def verify_model(sdk, c):
     return actual
 
 
+def _merge(base, overrides):
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge(base[key], value)
+        else:
+            base[key] = value
+
+
 def profile(live=False, name=None):
     name = name or os.environ.get("QUANTA_PROFILE", "wheeled")
     if name not in MODELS:
@@ -36,48 +43,35 @@ def profile(live=False, name=None):
     path = ROOT / f"config/{name}.local.json"
     if live and not path.is_file():
         raise RuntimeError(f"Missing {path.name}. Live control disabled.")
-    data = json.loads(
-        (path if path.exists() else ROOT / f"config/{name}.json").read_text()
-    )
+    data = json.loads((ROOT / f"config/{name}.json").read_text())
+    if path.exists():
+        _merge(data, json.loads(path.read_text()))
     if data.get("profile") != name:
         raise ValueError("Profile file mismatch")
     if live:
-        if data["hostname"] != socket.gethostname() or any(
-            data.get(k) is not True
-            for k in ("motion_enabled", "geometry_verified", "scene_verified")
-        ):
-            raise RuntimeError(
-                "Host, geometry, scene or motion authorization unconfirmed"
-            )
-        if not containers_ready(data):
-            raise ValueError("Missing container mapping")
-        for side in ("left", "right"):
-            arm = data["arms"][side]
-            for k, n in (
-                ("base_xyz", 3),
-                ("base_rpy", 3),
-                ("tool_xyz", 3),
-                ("lower", 6),
-                ("upper", 6),
-            ):
-                v = np.asarray(arm[k], float)
-                if v.shape != (n,) or not np.isfinite(v).all():
-                    raise ValueError(f"Missing or invalid {side} {k}")
-            if not np.all(np.array(arm["lower"]) < arm["upper"]):
-                raise ValueError("Invalid limits")
-        for k, cap in (
-            ("tcp_mps", 0.30),
-            ("joint_rad_s", 1.12),
-            ("joint_rad_s2", 3.91),
-            ("grip_max", 0.31),
-        ):
-            if not 0 < data["motion"][k] <= cap:
-                raise ValueError("Invalid " + k)
+        if data["hostname"] and data["hostname"] != socket.gethostname():
+            raise RuntimeError(f"Wrong host for {path.name}: {socket.gethostname()}")
+        if data.get("motion_enabled") is not True:
+            raise RuntimeError(f"Live control disabled in {path.name} (motion_enabled)")
     return data
 
 
-def containers_ready(c):
-    required = ["sdk", "tools"]
-    if c["motion"]["mode9"]:
-        required.append("client")
-    return all(c["containers"][k] for k in required)
+def container(c, key):
+    """Only resolve services needed by this action. Never guess between matches."""
+    if c["containers"].get(key):
+        return c["containers"][key]
+    names = subprocess.check_output(
+        ["docker", "ps", "--format", "{{.Names}}"], text=True, timeout=8
+    ).splitlines()
+    suffix = {
+        "sdk": "sdk[-_]server",
+        "tools": "tools",
+        "client": "robot[-_]client",
+    }[key]
+    matches = [n for n in names if re.search(rf"(?:^|[-_]){suffix}(?:[-_]\d+)?$", n)]
+    if len(matches) != 1:
+        raise RuntimeError(
+            f"Set containers.{key} in config/{c['profile']}.local.json. Running: {names}"
+        )
+    c["containers"][key] = matches[0]
+    return matches[0]

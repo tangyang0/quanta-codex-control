@@ -8,12 +8,9 @@ def feedback(key, d, c):
     side, kind = key.split("_")
     if kind == "arm" and d["names"] != c["arms"][side]["joint_names"]:
         raise ValueError("Unexpected joint order " + key)
-    q, v = (np.asarray(d[k], float) for k in ("positions", "velocities"))
-    if (
-        q.shape != ((6,) if kind == "arm" else (1,))
-        or not np.isfinite(q).all()
-        or not np.isfinite(v).all()
-    ):
+    q = np.asarray(d["positions"], float)
+    v = np.asarray(d.get("velocities", []))  # Not used for position control.
+    if q.shape != ((6,) if kind == "arm" else (1,)) or not np.isfinite(q).all():
         raise ValueError("Invalid feedback " + key)
     return q, v
 
@@ -41,11 +38,11 @@ def validate(plan, c=None):
             if not steps:
                 raise ValueError("Empty path")
             for v, q in steps:
-                if type(v) not in (int, float) or not 0.001 <= v <= FREE_AIR_MPS:
+                if type(v) not in (int, float) or not 0 < v <= FREE_AIR_MPS:
                     raise ValueError("Invalid speed")
                 vector(q, 6)
         elif type(steps) not in (int, float) or not 0 <= steps <= (
-            c["motion"]["grip_max"] if c else 0.31
+            min(0.31, c["motion"]["grip_max"]) if c else 0.31
         ):
             raise ValueError("Unknown action or gripper target")
 
@@ -55,8 +52,22 @@ def ticks(dt):
 
 
 def path(q, steps, bounds, motion=None):
-    arm = bounds if "base_xyz" in bounds else None
-    motion = motion or dict(tcp_mps=0.30, joint_rad_s=1.12, joint_rad_s2=3.91)
+    lower, upper = (vector(bounds[k], 6) for k in ("lower", "upper"))
+    if np.any(lower >= upper):
+        raise ValueError("Invalid joint limits")
+    limits = dict(tcp_mps=FREE_AIR_MPS, joint_rad_s=1.12, joint_rad_s2=3.91)
+    motion = motion or limits
+    for key, cap in limits.items():
+        if not 0 < motion[key] <= cap:
+            raise ValueError(f"Invalid motion.{key}, expected (0, {cap}]")
+    # A fixed SE(3) transform preserves distances. Compute speed in the
+    # arm frame, without inventing a desktop installation pose.
+    arm = dict(
+        base_xyz=[0, 0, 0],
+        base_rpy=[0, 0, 0],
+        tool_xyz=bounds.get("tool_xyz", [0.217, 0, -0.010]),
+    )
+    vector(arm["tool_xyz"], 3)
     out = [q]
     for v, r in steps:
         r = np.array(r)
@@ -75,8 +86,6 @@ def path(q, steps, bounds, motion=None):
             raise ValueError("Path too long")
         out.extend(np.linspace(q, r, ticks(dt) + 1)[1:])
         q = r
-    if len(out) > 120000:
-        raise ValueError("Path too long")
     p = np.array(out)
     for sigma in range(10, 70, 2):
         y = gaussian_filter1d(
@@ -90,6 +99,6 @@ def path(q, steps, bounds, motion=None):
             break
     else:
         raise RuntimeError("acceleration")
-    if np.any(y < bounds["lower"]) or np.any(y > bounds["upper"]):
+    if np.any(y < lower) or np.any(y > upper):
         raise RuntimeError("joint limits")
     return y

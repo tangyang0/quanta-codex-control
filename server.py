@@ -7,7 +7,7 @@ from pathlib import Path
 import grpc
 import numpy as np
 from motion_defaults import actuate, HZ
-from robot_sdk.quanta_sdk import SDK, JointStream
+from robot_sdk.quanta_sdk import SDK, JointStream, warn_gripper_status
 from robot_sdk.sdk_session import Session
 
 
@@ -52,18 +52,25 @@ def vendor_home(source, stopping, sdk):
 
 
 from planning import validate, path, feedback
-from settings import profile, ROOT as root, select as select_robot, verify_model, MODELS
+from settings import (
+    container,
+    profile,
+    ROOT as root,
+    select as select_robot,
+    verify_model,
+    MODELS,
+)
 
 if (
     __name__ != "__main__"
     or len(sys.argv) != 3
     or sys.argv[1] != "--live"
     or sys.argv[2] not in MODELS
-    or not __debug__
 ):
     raise SystemExit("Live server requires --live and a verified robot-local profile")
 select_robot(sys.argv[2])
 cfg = profile(live=True)
+container(cfg, "tools")
 (root / "logs").mkdir(exist_ok=True)
 (Path.home() / ".dreamlabs").mkdir(exist_ok=True)
 PERIOD = 1 / HZ
@@ -126,8 +133,16 @@ with ExitStack() as e:
     def gaps():
         return np.array([state(k + "_gripper")[0][0] for k in ("left", "right")])
 
-    qstart = safe()
+    def logged_gaps():
+        try:
+            return gaps().tolist()
+        except (RuntimeError, ValueError, KeyError, grpc.RpcError) as exc:
+            log("WARNING", "gripper telemetry:", exc)
+            return None
+
+    safe()
     d = status(sdk)
+    warn_gripper_status(d)
     if (
         d["safety"]["emergency_stop_active"] is not False
         or d["execution"]["control_owner"]
@@ -290,7 +305,6 @@ with ExitStack() as e:
 
     def grip(v):
         g = gaps()[j]
-        assert 0 <= v <= 0.31
         log("grip", side, g, v)
 
         def check():
@@ -321,12 +335,15 @@ with ExitStack() as e:
         sl = slice(6 * j, 6 * j + 6)
         side = ["Left", "Right"][j]
         start = safe()
-        assert max(abs(start - plan["start"])) < 0.035
+        if max(abs(start - plan["start"])) >= 0.035:
+            raise RuntimeError("Arm position differs from planned start")
         q = start[sl]
         audit = []
         parts = []
         seen = set()
         for name, steps in plan["parts"]:
+            if name == "home":
+                container(cfg, "client")
             if isinstance(steps, list):
                 p = path(q, steps, cfg["arms"][side.lower()], cfg["motion"])
                 q = p[-1]
@@ -368,12 +385,15 @@ with ExitStack() as e:
             max(abs(start - safe())) > 0.008
             or status(sdk)["safety"]["emergency_stop_active"]
         ):
-            raise RuntimeError("changed")
+            raise RuntimeError(
+                "Arm moved during path validation or emergency stop active"
+            )
         log("begin", plan["name"], start.tolist())
         for name, p in parts:
             log("action", name)
             if name == "home":
-                assert max(abs(safe())) < 0.44
+                if max(abs(safe())) >= 0.44:
+                    raise RuntimeError("Retract arms before Mode 9")
                 vendor_home((root / "home.py").read_text(), stopping, sdk)
                 log("home_confirmed", safe().tolist())
                 return True
@@ -388,11 +408,29 @@ with ExitStack() as e:
                     time.sleep(PERIOD)
                 if max(abs(safe() - p[-1, 1:])) > 0.032:
                     raise RuntimeError("endpoint")
-                log("pose", name, safe().tolist(), gaps().tolist())
+                log("pose", name, safe().tolist(), logged_gaps())
             else:
-                a = grip(p)
-                if name == "clamp" and not 0.025 < a < 0.115:
-                    raise RuntimeError("grip needs inspection")
+                try:
+                    a = grip(p)
+                    if name == "clamp" and not 0.025 < a < 0.115:
+                        raise RuntimeError("grip needs inspection")
+                except (
+                    RuntimeError,
+                    ValueError,
+                    KeyError,
+                    grpc.RpcError,
+                    TimeoutError,
+                ) as exc:
+                    # Do not run a dependent lift after an unconfirmed grasp.
+                    sess.check()
+                    if (
+                        stopping.is_set()
+                        or status(sdk)["safety"]["emergency_stop_active"] is not False
+                    ):
+                        raise
+                    log("WARNING", side, name, exc)
+                    log("incomplete", plan["name"], name)
+                    return False
         log("end", plan["name"])
 
     import secrets

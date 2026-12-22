@@ -1,28 +1,22 @@
 """Offline by default. --robot reads robot-local services without claiming control."""
 
+import grpc
 import argparse
 import json
 import socket
 import subprocess
 import urllib.request
 from contextlib import ExitStack
-from settings import containers_ready, profile, select, MODELS, verify_model, identify
-from robot_sdk.quanta_sdk import SDK, JointStream
+from settings import container, profile, select, MODELS, verify_model, identify
+from robot_sdk.quanta_sdk import SDK, JointStream, warn_gripper_status
 from planning import feedback
 
 
-def inspect_robot(c):
+def inspect_robot(c, full=False):
     with ExitStack() as stack:
         sdk = SDK()
         stack.callback(sdk.close)
         print("Model confirmed", verify_model(sdk, c))
-        if not containers_ready(c):
-            subprocess.run(
-                ["docker", "ps", "--format", "{{.Names}}"], check=True, timeout=10
-            )
-            raise SystemExit(
-                "Complete container mapping in config/" + c["profile"] + ".local.json"
-            )
         result = sdk.call(
             "RobotStatus",
             "GetRobotStatus",
@@ -31,6 +25,7 @@ def inspect_robot(c):
             timeout=3,
         )
         d = json.loads(result.json)
+        warn_gripper_status(d)
         print(
             "Emergency stop:",
             d["safety"]["emergency_stop_active"],
@@ -40,10 +35,14 @@ def inspect_robot(c):
         for side in ("left", "right"):
             for device in ("arm", "gripper"):
                 key = side + "_" + device
-                sub = JointStream(sdk, "/" + key + "/joint_states")
-                stack.callback(sub.close)
-                print(key, feedback(key, sub.read(wait=0.5), c)[0].tolist())
-    query = "source /opt/xr/bot/setup.bash && ros2 service list"
+                try:
+                    sub = JointStream(sdk, "/" + key + "/joint_states")
+                    stack.callback(sub.close)
+                    print(key, feedback(key, sub.read(wait=0.5), c)[0].tolist())
+                except (RuntimeError, ValueError, KeyError, grpc.RpcError) as exc:
+                    if device != "gripper":
+                        raise
+                    print("WARNING", key, exc)
     for role, services in [
         ("tools", ["/check_state_validity"]),
         (
@@ -54,10 +53,16 @@ def inspect_robot(c):
             ],
         ),
     ]:
-        if role == "client" and not c["motion"]["mode9"]:
+        if role == "client" and (not full or not c["motion"]["mode9"]):
             continue
+        setup = (
+            "source /opt/ros/jazzy/setup.bash && source /opt/xr/core/install/setup.bash"
+            if role == "tools"
+            else "source /opt/xr/bot/setup.bash"
+        )
+        query = setup + " && ros2 service list"
         names = subprocess.check_output(
-            ["docker", "exec", c["containers"][role], "bash", "-lc", query],
+            ["docker", "exec", container(c, role), "bash", "-lc", query],
             text=True,
             timeout=15,
         ).splitlines()
@@ -65,6 +70,8 @@ def inspect_robot(c):
             if service not in names:
                 raise RuntimeError("Not found: " + service)
             print("Found", service)
+    if not full:
+        return
     for k in ("front", "left", "right"):
         try:
             with urllib.request.urlopen(c["camera_url"] + k, timeout=3) as stream:
@@ -78,6 +85,9 @@ if __name__ == "__main__":
     parser.add_argument("--robot", action="store_true")
     parser.add_argument("--profile", choices=MODELS)
     parser.add_argument("--identify", action="store_true")
+    parser.add_argument(
+        "--all", action="store_true", help="Include cameras and enabled homing services"
+    )
     opts = parser.parse_args()
     if opts.identify:
         sdk = SDK()
@@ -96,9 +106,9 @@ if __name__ == "__main__":
     if opts.profile:
         select(opts.profile)
     c = profile()
-    print(c["profile"], "Host", socket.gethostname(), "containers", c["containers"])
+    print(c["profile"], "Host", socket.gethostname())
     if opts.robot:
-        inspect_robot(c)
+        inspect_robot(c, opts.all)
     else:
         from google.protobuf.descriptor_pb2 import FileDescriptorSet
         from settings import ROOT

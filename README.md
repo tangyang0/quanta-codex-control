@@ -1,96 +1,141 @@
 # Quanta Codex Control
 
-Control Quanta wheeled and desktop dual-arm robots with Codex. Plan motions, rehearse tasks offline, and run joint control at 200 Hz on the robot.
+Control Quanta wheeled and desktop dual-arm robots with Codex. Plan motions locally and run joint control at 200 Hz on the robot.
 
-# Quanta X1 Pro 双臂控制
+支持轮式双臂和桌面双臂。可在机器人主机上直接运行，也可以从另一台电脑通过 SSH 发计划。机器人端用厂家 SDK 发指令，用 ROS 2 持续订阅关节和夹爪位置。
 
-本项目从 19.42 g 称重演示中提取控制程序，适用于同型号设备的迁移起点。新封装通过离线测试，尚未在第二台机器人上试机。
+| 机型 | 参数 | SDK 型号 | 默认 SSH 别名 |
+|---|---|---|---|
+| 桌面双臂 | `--profile desktop` | DESKTOP (3) | `quanta-desktop` |
+| 轮式双臂 | `--profile wheeled` | EX001 (2) | `Quanta_X1_Pro` |
 
-| 位置 | 运行内容 |
-|---|---|
-| 本机 | Codex、项目 Skill、视觉判断、动作规划、client.py。SSH 每次发送一段计划 |
-| 机器人主机 | server.py 常驻会话、200 Hz 关节插值、SDK 心跳与关节位置下发、状态监测、可选录像 |
-| 机器人已有容器 | SDK 服务、ROS 2 关节订阅、MoveIt 状态检查、原厂 Mode 9 |
+**新机器不要添加任何非必要的防御性检查。** 首次部署按下面的步骤做一次。日常直接执行任务，无需重复诊断、确认工位标记、检查全套相机或跑历史演练，也不要额外添加限速。已知 SDK 单独查询夹爪返回 Error 时，若 ROS 开度正常、设备接受指令，给出 WARNING 并继续。无需反复调用 `GetPosition`，也无需改订阅。
 
-两边部署同一版本。SDK 仅连接机器人本机 127.0.0.1:50051。无需 Wall-X 模型、云端密钥、dream_quanta 或网页操作。录像使用额外的 8088 相机服务。
+## 旧机器更新
 
-## 本机离线验证
-
-解压后在项目根目录执行。建议 Python 3.11 或 3.12。两端各自创建环境，不复制虚拟环境。
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python doctor.py
-.venv/bin/python -m unittest -v
-.venv/bin/python rehearse.py
-```
-
-rehearse.py 用历史起点生成两批投料、提盒、倾倒、放回和收臂等 12 段参考计划，在临时目录检查轨迹和关节界限。无网络、无 ROS、无实机动作，不验证真实碰撞、夹持或回零。examples/weigh 的参考坐标、16+2 抓取次数、秤区像素仅用于重建旧案例。led.py 不检测负号，须复核图像。
-
-## 切换轮式和桌面双臂
-
-同一套代码，每次启动用 --profile 选设备。先退出旧会话，再开新会话。切换参数不会启动电机，带 --live 的命令会接管控制权。
-
-| 配置 | SDK 型号 | 默认 SSH 别名 | 初始规划峰值 | 原厂回零 |
-|---|---|---|---|---|
-| wheeled | EX001 (2) | Quanta_X1_Pro | 0.30 m/s | Mode 9 |
-| desktop | DESKTOP (3) | quanta-desktop | 0.30 m/s | 待验证，默认禁用 |
-
-括号内数字是厂家 SDK 对机型的编码，同型号设备共用该值。型号来自本项目 sdk_descriptor.pb 和厂家 SDK 1.1.1。自变量[桌面主从套装](https://www.x2robot.cn/product/6a746fc400090d7c1dcb0a0d)使用 EX001 六轴臂。设备实际型号以 System.GetModelType 为准。两套均默认禁止运动。使用旧项目的 config/local.json 不会自动启用。
-
-```bash
-# 本机离线检查，任选一条
-.venv/bin/python doctor.py --profile wheeled
-.venv/bin/python doctor.py --profile desktop
-# 新机完成标定后才运行对应的一条
-.venv/bin/python client.py --profile wheeled --live
-.venv/bin/python client.py --profile desktop --live
-```
-
-每端为需要的机型复制 config/机型.json 为 config/机型.local.json，保留完整文件。两端保持几何与限值一致，本机可单独设置 ssh_alias 或用 --host 覆盖。仅机器人端开启运动。SDK 型号不符会在心跳和切模式之前退出。计划也必须携带相同 profile。
-
-桌面容器名、基座位置和朝向留空，首轮诊断会列出容器。确认 sdk、tools 和启用 Mode 9 时的 client 容器、控制器名、camera_url。工具偏移及限位暂沿用历史六轴参考值，须按实机修正。两种机型使用相同的运动规划限制。两种配置均假定同一套 SDK、ROS 话题、环境脚本、六轴连杆和 MoveIt 接口。若现场部署不同，需先适配。桌面回零验证后才在两端打开 motion.mode9。
-
-## 第二台机器人
-
-先在本机 SSH 配置中给新设备设置独立别名，例如 quanta-desktop，核对主机指纹与设备身份。将项目放在机器人主机的 ~/quanta-codex-control。以下命令用于首次部署，目标目录已存在时先核对版本。归档仅含 Git 已提交文件。
-
-```bash
-git archive --prefix=quanta-codex-control/ HEAD | ssh quanta-desktop 'cd ~ && test ! -e quanta-codex-control && tar -xf -'
-```
-
-若从 ZIP 部署，直接将 ZIP 解压至机器人家目录。机器人上执行以下步骤。只读诊断会启动临时 ROS 订阅并在本地写诊断日志，不申请控制权、不切模式、不下发运动。
+在每个用 Git 安装的副本中执行。若当前使用另一台电脑遥控，记得同步更新机器人端。
 
 ```bash
 cd ~/quanta-codex-control
+git pull --ff-only
+```
+
+已有的 `config/*.local.json` 继续生效，不需要重填。旧字段 `geometry_verified` 和 `scene_verified` 已不参与启动判断。更新后直接到[第 4 步](#4-执行任务)。
+
+## 1. 在机器人主机安装
+
+以下命令在**机器人 Linux 主机**上执行。需要 Python 3.11 或 3.12、Git、Docker 执行权限和厂家现有的 SDK、ROS 2 及 MoveIt 服务。已有服务时不要另起一套。无需云端模型密钥。
+
+```bash
+cd ~
+git clone https://github.com/tangyang0/quanta-codex-control.git
+cd ~/quanta-codex-control
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python doctor.py --identify
-# 以桌面版为例，轮式用 wheeled
-cp -n config/desktop.json config/desktop.local.json
+```
+
+使用 ZIP 时解压到同一路径，从 `cd ~/quanta-codex-control` 开始执行。
+
+## 2. 首次确认机型和反馈
+
+下文以桌面版为例。轮式版把命令和文件名中的 `desktop` 换成 `wheeled`。
+
+```bash
 .venv/bin/python doctor.py --robot --profile desktop
 ```
 
-核查下列内容，保留设备独立的 .local.json。
+这条只读命令不切控制模式。能看到 SDK 机型、急停和控制权状态、双臂与夹爪的 ROS 读数，以及 `/check_state_validity` 服务。只想识别机型可用 `doctor.py --identify`。想检查相机与已开启的回零服务才加 `--all`。运行任务不要求先通过诊断脚本。
 
-1. 对照 hostname、厂家版本及接口描述。robot_sdk/sdk_descriptor.pb 来自第一台，协议不同时应从目标设备重新导出并核对。容器名可配置，环境脚本路径与 ROS 服务名见 doctor.py、server.py 和 home.py。需要 Docker 访问权限。相机缺失不影响纯关节诊断。
-2. 实测左右臂关节顺序、方向、零位、上下界、夹爪开度和 TCP。base_xyz 是工作坐标系内的首关节原点（米），base_rpy 是 XYZ 外旋（弧度），tool_xyz 是末级工具偏移（米）。调用 fk(q, arm) 和 solve(q, p, r, arm) 时传入 profile(name="desktop")["arms"]["left"] 等对应侧配置。省略 arm 只适用于旧轮式右臂样例。固定版需要对照 URDF 和实测，安装高度变化会影响桌面坐标。只有核对并修正后才设置 geometry_verified。
-3. 标定相机与工作台，核对原厂保护、现场急停、夹爪负载、回零路径和 MoveIt 场景。check_path.py 对轨迹抽样，无法感知未建模的障碍和手持盒。重新规划后确认 scene_verified。工位变动时清除此标志。
-4. 现场具备运行条件、有明确运动任务时，填入机器人实际 hostname 并设置 motion_enabled 为 true。首次试机先验证低速、短距离空载运动，后续逐一验证夹爪和回零。示例限值来自旧程序，不能替代设备规格。停止调试后关闭 motion_enabled。
+若程序提示 `Set containers.sdk` 或 `Set containers.tools`，用 `docker ps --format '{{.Names}}'` 查看当前容器，按下一步填入实际名称。配置留空时会自动匹配唯一的 `sdk_server` 和 `tools` 容器。
 
-## 实机协议
+## 3. 在机器人端保存一次配置
 
-在本机运行 `.venv/bin/python client.py --profile desktop --live` 会申请控制权、切换模式。仅在已授权的实机任务中使用。机器人端会话通过 SSH 启动，无须手动启动第二个服务。每次收到 ready 后，在客户端标准输入传入一个本机 JSON 文件路径。空闲约 60 秒结束，输入 exit 退出，不自动回零。每次启动都重读配置。会话断开后重新读取设备状态。网络中断检测存在延迟，不能代替现场急停。不要依靠会话超时维持带载夹持。
+确认已选对设备、工作区可用、原厂急停可用后，为需要控制的机型创建本地文件。以下命令仅写配置，不会移动。文件已存在时保留原内容，按需编辑其中的 `motion_enabled`。
 
-| JSON 字段 | 含义 |
+```bash
+test -e config/desktop.local.json || printf '%s\n' '{"motion_enabled": true}' > config/desktop.local.json
+```
+
+本地文件只写要覆盖的字段。容器自动匹配成功就不用补写名称。手工指定时可参考下面的结构，名称换成实际值。
+
+```json
+{
+  "motion_enabled": true,
+  "containers": {
+    "sdk": "desktop-sdk_server-1",
+    "tools": "desktop-tools-1"
+  }
+}
+```
+
+`hostname` 可选，填写后仅允许对应主机。两种机型的配置独立。设置 `motion_enabled` 为 `false` 可禁止下次启动。配置变更在下次启动生效。
+
+## 4. 执行任务
+
+以下是**独立的实机命令**，按需要选一条。先确认对应动作有空间，没有其他程序占用控制权。首次可在空载状态做小幅往返。关节试动不需要相机、秤、工位坐标或手写 JSON。
+
+在机器人主机上，右臂第 1 关节从当前位置增加 2 度，然后回到起点。参数依次为侧别、关节编号 1–6 和带符号的角度增量。
+
+```bash
+.venv/bin/python client.py --local --profile desktop --live --jog-deg right 1 2
+```
+
+看到 `end jog` 表示这次往返执行结束。这里回到试动前的姿态，不调用 Mode 9。
+
+单独把左夹爪设为 0.20。参数是 SDK 目标开度，沿用原称重程序的 0–0.31 范围和 0.5 秒开合周期。
+
+```bash
+.venv/bin/python client.py --local --profile desktop --live --grip left 0.20
+```
+
+看到 `gap` 可核对 ROS 实测值。`end grip` 表示指令流程结束，不能单凭它判断已夹住物体。
+
+### 从另一台电脑运行
+
+在本机也按第 1 步安装 Python 项目，本机无需 ROS、Docker 或机器人 SDK 服务。配置 SSH 密钥和别名，使 `ssh -o BatchMode=yes quanta-desktop hostname` 可直接返回机器人主机名。机器人端项目路径为 `~/quanta-codex-control`。本机执行命令时去掉 `--local`，可用 `--host` 指定不同的 SSH 别名。机型要选对，运动开关及设备限位以机器人端配置为准。
+
+```bash
+.venv/bin/python client.py --profile desktop --live --jog-deg right 1 2
+```
+
+轮式版同样使用 `--profile wheeled`。切换前退出上一会话。
+
+## 5. 连续任务和标定
+
+连续执行多段任务时，省略单次动作参数，复用一个会话。以下是本机经 SSH 连接的例子。
+
+```bash
+.venv/bin/python client.py --profile desktop --live
+```
+
+1. 收到 `ready` 后取当前 12 个关节角，按左六右六排列。
+2. 根据当前场景生成计划。把 JSON 文件路径输入客户端，每行一份。令牌由客户端自动绑定。单次执行已有计划可用 `--plan 文件路径`。
+3. 等待 `end` 和新的 `ready` 再发下一段。输入 `exit` 退出，不自动回零。机器人端空闲 60 秒结束会话。
+
+| JSON 字段 | 用途 |
 |---|---|
-| profile | wheeled 或 desktop |
-| name | 计划名称 |
-| start | 依据最新 ready 生成的 12 个关节角，左六右六，rad |
-| arm | 0 左臂，1 右臂，每段计划只动一臂，回零例外 |
-| parts | 有序动作列表。轨迹项为 [动作名, [[速度 m/s, 六关节目标 rad], ...]]，夹爪项为 [动作名, SDK 开度]。末项可用 ["home", 0] 请求双臂 Mode 9 |
+| `profile`、`name` | 机型和本段名称 |
+| `start` | 最近一次 ready 的双臂关节角，单位 rad |
+| `arm` | 0 为左臂，1 为右臂 |
+| `parts` | 按顺序排列的动作。移动为 `[动作名, [[速度 m/s, 六关节目标 rad], ...]]`，夹爪为 `[动作名, 目标开度]` |
 
-client.py 自动绑定本轮令牌，不重发失败计划。服务端启动及执行会改变设备状态。两种机型运动目标峰值 0.30 m/s，关节规划 1.12 rad/s，加速度规划 3.91 rad/s²，夹爪开合各 0.5 s。反馈 worker 每个话题最多约 50 Hz，200 Hz 控制循环复用最新样本。默认 SDK 开度指令限定 0–0.31，未换算为毫米。回零前要先撤到近零位，home.py 使用原厂到位服务。日志由标准输出及机器人 logs/ticks.log 提供。
+**只有涉及工作坐标的动作才需要对应标定。** 关节轨迹用臂自身坐标计算末端移动距离，固定基座平移和旋转不会改变距离。按工作台坐标抓取时，按实际安装填写 `arms.left`、`arms.right` 下的 `base_xyz`（首关节原点，米）、`base_rpy`（XYZ 外旋，弧度）及 `tool_xyz`（工具偏移，米）。`box.fk` 和 `box.solve` 传入所选臂配置。视觉定位另用现场相机标定。桌面版不要套用轮式版的工位和历史轨迹。
 
-可选录像在机器人端新的空目录运行项目的 backup.py --profile desktop 或指定 wheeled，通过 curl 采集 front、left、right，创建 end 文件停止。输出 MJPEG 和接收时间戳 CSV。原 Demo 的后期合成和特定时段剪辑未包含在本仓库。
+**只有用到回零才需要回零服务。** 轮式版沿用厂家 Mode 9，先撤到近零位，再在计划末尾使用 `["home", 0]`，以 `home_confirmed` 为准。桌面版默认关闭，核实厂家支持后在机器人端设置 `"motion": {"mode9": true}`。仅在回零容器无法自动匹配时才需要填写 `containers.client`。
+
+## 遇到报错时
+
+| 现象 | 如何处理 |
+|---|---|
+| SDK 单独查询夹爪状态出现 Error | 当前程序通过 ROS 读位置，通过 SDK SetPosition 写目标。ROS 正常时继续任务，禁止临时再加 SDK 查询关卡。 |
+| 日志出现 WARNING | 查看来源。附加诊断和日志读取失败只提示，不终止动作。 |
+| 出现 incomplete | 实际写入被拒绝或依赖的夹持结果无法确认。当前段未完成，不继续提盒。交互会话仍可接收下一段，单次命令返回非零。 |
+| No feedback 或 Stale feedback | 这是 ROS 订阅问题。检查对应话题、时钟及机器人端 logs/feedback.stderr.log。不要用零值代替实际位置。 |
+| SDK 拒绝控制、急停、轨迹碰撞或跟踪异常 | 检查对应故障。人员在场急停和程序保护各有作用。MoveIt 只能识别已建模的障碍。 |
+
+沿用称重程序的 200 Hz 插值、0.30 m/s 末端目标峰值、1.12 rad/s 关节规划速度、3.91 rad/s² 关节规划加速度、关节界限和设备保护。ROS 反馈由常驻订阅复用，200 Hz 指指令周期。两机型共享六轴模型和控制接口，桌面版尚未在目标设备上实测。
+
+## 可选工具
+
+- 在仓库根运行 `.venv/bin/python -m unittest` 和 `.venv/bin/python rehearse.py` 做离线开发验证。历史称重演示为 19.42 g，演练只重建 12 段数值轨迹。带 `reference_only` 的计划不可直接回放。
+- 需要录像时在机器人端新建空目录，运行 `~/quanta-codex-control/.venv/bin/python ~/quanta-codex-control/backup.py --profile desktop`。依赖 curl 和三路相机 HTTP 服务。在录像目录创建 `end` 文件结束采集。输出 MJPEG 和时间戳 CSV。

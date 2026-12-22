@@ -8,6 +8,16 @@ import grpc
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
 
+def warn_gripper_status(status):
+    """Report gripper errors already present in the SDK status without polling."""
+    health = status.get("health")
+    if isinstance(health, dict):
+        for key, value in health.items():
+            state = value.get("status") if isinstance(value, dict) else value
+            if "gripper" in key.lower() and str(state).lower() == "error":
+                print(f"WARNING SDK {key}: {value}", flush=True)
+
+
 class SDK:
     def __init__(self, address="127.0.0.1:50051"):
         # The deployed endpoint is local to the robot, not a public service.

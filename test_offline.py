@@ -10,17 +10,29 @@ from motion_defaults import actuate
 
 class TestOffline(unittest.TestCase):
     def test_lock(self):
+        template = (settings.ROOT / "config/desktop.json").read_text()
         with tempfile.TemporaryDirectory() as d, patch.object(
             settings, "ROOT", Path(d)
         ):
-            with self.assertRaises(RuntimeError):
-                settings.profile(True)
             (Path(d) / "config").mkdir()
-            (Path(d) / "config/local.json").write_text(
-                '{"hostname":"wrong-host","motion_enabled":true}'
+            (Path(d) / "config/desktop.json").write_text(template)
+            local = Path(d) / "config/desktop.local.json"
+            with self.assertRaisesRegex(RuntimeError, "Missing desktop.local"):
+                settings.profile(True, "desktop")
+            local.write_text("{}")
+            with self.assertRaisesRegex(RuntimeError, "motion_enabled"):
+                settings.profile(True, "desktop")
+            local.write_text('{"hostname":"wrong-host","motion_enabled":true}')
+            with patch.object(settings.socket, "gethostname", return_value="desk"):
+                with self.assertRaisesRegex(RuntimeError, "Wrong host"):
+                    settings.profile(True, "desktop")
+            local.write_text(
+                '{"motion_enabled":true,"motion":{"tcp_mps":0.2},'
+                '"scene_verified":false,"geometry_verified":false}'
             )
-            with self.assertRaises(RuntimeError):
-                settings.profile(True)
+            c = settings.profile(True, "desktop")
+            self.assertEqual(c["motion"]["tcp_mps"], 0.2)
+            self.assertEqual(c["motion"]["joint_rad_s"], 1.12)
 
     def test_commands(self):
         for steps in [

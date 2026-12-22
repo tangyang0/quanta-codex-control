@@ -1,8 +1,6 @@
 {
   "hostname": "",
   "motion_enabled": false,
-  "geometry_verified": false,
-  "scene_verified": false,
   "containers": {
     "sdk": "",
     "tools": "",

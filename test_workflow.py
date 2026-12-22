@@ -1,0 +1,258 @@
+"""Offline integration tests. Temporary robot directory with no live transport."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+import settings
+from planning import path
+from box import fk
+
+# Exercise the production CLI, server loop, message types, tracking and heartbeat.
+# Use an in-memory gRPC transport and replace Docker at the process boundary.
+SIM = """
+import json, os, runpy, subprocess
+from pathlib import Path
+from unittest.mock import Mock
+from robot_sdk import quanta_sdk as q
+from robot_sdk import native_feedback as nf
+import settings
+import grpc
+grpc.insecure_channel = lambda *a,**k: Mock()
+events=Path('calls.log')
+pos={'left_arm':[0,.01,-.02,0,0,0],'right_arm':[0,.01,-.02,0,0,0],
+     'left_gripper':[.10], 'right_gripper':[.10]}
+def record(*a):
+    with events.open('a') as f:print(*a,file=f)
+def call(self,service,method,output,request=None,timeout=None):
+    if method=='GetPosition':
+        record('SDK getter error')
+        raise grpc.RpcError('gripper query Error')
+    if method=='GetModelType':return self.message(output,model_type=int(os.getenv('MODEL','3')))
+    if method=='GetRobotStatus':
+        state=dict(safety=dict(emergency_stop_active=os.getenv('ESTOP')=='1'),
+                   execution=dict(control_owner='',operation_mode='sdk'),
+                   health=dict(left_gripper='Error'))
+        return self.message(output,json=json.dumps(state))
+    if method=='HeartBeat':return self.message(output,success=True)
+    if method in ('SetJointPositions','SetPosition'):
+        side='left' if service.startswith('Left') else 'right'
+        if method=='SetPosition':
+            record(method,side,request.position)
+            if os.getenv('REFUSE')=='1':
+                return self.message(output,is_success=False,error_code=1,error_message='refused')
+            pos[side+'_gripper']=[request.position]
+        else:
+            record(method,side,request.positions[0])
+            pos[side+'_arm']=list(request.positions)
+    elif method not in ('SetWorkMode','SetManipulatorControlMode'):
+        raise AssertionError(method)
+    return self.message(output,is_success=True)
+q.SDK.call=call
+class Worker:
+    def __init__(self):
+        settings.container(settings.profile(), 'sdk')
+        self.references=0
+    def read(self,topic,wait=0):
+        key=topic.split('/')[1]
+        if key.endswith('gripper') and os.getenv('LOG_ERROR')=='1' and wait<1:
+            raise RuntimeError('optional telemetry error')
+        names=[key+'_joint'+str(i+1) for i in range(len(pos[key]))]
+        return dict(names=names,positions=pos[key],velocities=[float('nan')])
+    def close(self):pass
+nf.Feedback=Worker
+def output(cmd,**kwargs):
+    if cmd[1]=='ps':return 'desk-sdk_server-1\\ndesk-tools-1\\n'
+    if 'list_controllers' in cmd[-1]:
+        return '\\n'.join(x+'_controller active' for x in
+           ['left_arm_joint','right_arm_joint','left_gripper','right_gripper','safety'])
+    if 'service list' in cmd[-1]:return '/check_state_validity\\n'
+    raise AssertionError(cmd)
+def check(cmd,**kw):
+    assert 'check' in cmd and json.loads(kw['input'])['positions']
+    record('MoveIt')
+    if os.getenv('COLLISION')=='1':raise RuntimeError('collision')
+subprocess.check_output=output
+subprocess.run=check
+subprocess.Popen=Mock(side_effect=AssertionError('no processes'))
+runpy.run_path('entry.py',run_name='__main__')
+"""
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for f in [
+            "settings.py",
+            "client.py",
+            "motion_defaults.py",
+            "planning.py",
+            "box.py",
+            "check_path.py",
+        ]:
+            shutil.copy(settings.ROOT / f, self.root)
+        shutil.copytree(
+            settings.ROOT / "robot_sdk",
+            self.root / "robot_sdk",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        (self.root / "config").mkdir()
+        for name in ("wheeled", "desktop"):
+            shutil.copy(settings.ROOT / f"config/{name}.json", self.root / "config")
+        (self.root / "config/desktop.local.json").write_text('{"motion_enabled":true}')
+        (self.root / "server.py").write_text(SIM)
+
+    def invoke(self, *args, stdin="", doctor=False, profile="desktop", **env):
+        if doctor:
+            cmd = ["server.py", "--robot", "--profile", profile]
+            entry = "doctor.py"
+        else:
+            cmd = ["client.py", "--local", "--profile", profile, "--live"]
+            entry = "server.py"
+        shutil.copy(settings.ROOT / entry, self.root / "entry.py")
+        r = subprocess.run(
+            [sys.executable, *cmd, *args],
+            cwd=self.root,
+            input=stdin,
+            env=dict(HOME=str(self.root), PATH="", OPENBLAS_NUM_THREADS="1", **env),
+            text=True,
+            capture_output=True,
+            timeout=12,
+        )
+        calls = self.root / "calls.log"
+        return r, calls.read_text() if calls.exists() else ""
+
+    def test_first_diagnostic_needs_no_camera_or_homing(self):
+        (self.root / "config/desktop.local.json").unlink()
+        r, calls = self.invoke(doctor=True)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("WARNING SDK left_gripper: Error", r.stdout)
+        self.assertIn("left_gripper [0.1]", r.stdout)
+        self.assertIn("Found /check_state_validity", r.stdout)
+        self.assertFalse(calls)
+
+    def test_gripper_uses_ros_and_sdk_write_only(self):
+        (self.root / "config/desktop.local.json").write_text(
+            '{"motion_enabled":true,"motion":{"tcp_mps":null}}'
+        )
+        r, calls = self.invoke("--grip", "left", "0.2")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(r.stdout.count("WARNING SDK left_gripper: Error"), 1)
+        self.assertIn(" end grip", r.stdout)
+        self.assertIn("SetPosition left 0.2", calls)
+        self.assertNotIn("getter", calls)
+        self.assertNotIn("SetJointPositions", calls)
+
+    def test_wheeled_legacy_profile_no_home_dependency(self):
+        config = self.root / "config"
+        old = json.loads((config / "wheeled.json").read_text())
+        old.update(motion_enabled=True, scene_verified=False, geometry_verified=False)
+        old["containers"]["client"] = ""
+        (config / "wheeled.local.json").write_text(json.dumps(old))
+        plan = dict(
+            name="open",
+            profile="wheeled",
+            arm=1,
+            start=[0, 0.01, -0.02, 0, 0, 0] * 2,
+            parts=[["open", 0.2]],
+        )
+        (self.root / "plan.json").write_text(json.dumps(plan))
+        r, calls = self.invoke("--plan", "plan.json", profile="wheeled", MODEL="2")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn(" end open", r.stdout)
+        self.assertIn("SetPosition right 0.2", calls)
+
+    def test_unrelated_arm_settings_do_not_gate_jog(self):
+        (self.root / "config/desktop.local.json").write_text(
+            '{"motion_enabled":true,"arms":{"left":{"tool_xyz":null,"lower":null}}}'
+        )
+        r, calls = self.invoke("--jog-deg", "right", "1", "-2")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn(" end jog", r.stdout)
+        self.assertNotIn("SetJointPositions left", calls)
+
+    def test_active_arm_limits_remain_effective(self):
+        (self.root / "config/desktop.local.json").write_text(
+            '{"motion_enabled":true,"arms":{"right":{"upper":[0.01,3,0,1,1,1]}}}'
+        )
+        r, calls = self.invoke("--jog-deg", "right", "1", "2")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("joint limits", r.stderr)
+        self.assertNotIn("SetJointPositions", calls)
+
+    def test_optional_telemetry_does_not_end_jog(self):
+        r, calls = self.invoke("--jog-deg", "right", "1", "2", LOG_ERROR="1")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("WARNING gripper telemetry: optional telemetry error", r.stdout)
+        self.assertIn(" end jog", r.stdout)
+        self.assertIn("MoveIt", calls)
+        self.assertNotIn("SetPosition ", calls)
+        q = [
+            float(line.split()[-1])
+            for line in calls.splitlines()
+            if "SetJointPositions right" in line
+        ]
+        self.assertAlmostEqual(max(q), np.deg2rad(2), places=5)
+        self.assertAlmostEqual(q[-1], 0, places=5)
+
+    def test_refusal_keeps_interactive_session(self):
+        (self.root / "p.json").write_text(
+            json.dumps(
+                dict(
+                    profile="desktop",
+                    arm=0,
+                    name="load",
+                    start=[0, 0.01, -0.02, 0, 0, 0] * 2,
+                    parts=[
+                        ["close", 0.01],
+                        ["lift", [[0.05, [0.01, 0.01, -0.02, 0, 0, 0]]]],
+                    ],
+                )
+            )
+        )
+        r, calls = self.invoke(stdin="p.json\nexit\n", REFUSE="1")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("WARNING Left close SDK refused", r.stdout)
+        self.assertIn("incomplete load", r.stdout)
+        self.assertEqual(r.stdout.count(" ready "), 2)
+        self.assertNotIn(" end load", r.stdout)
+        self.assertNotIn("SetJointPositions", calls)
+
+    def test_rejected_path(self):
+        r, calls = self.invoke("--jog-deg", "right", "1", "2", COLLISION="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("collision", r.stderr)
+        self.assertNotIn("SetJointPositions", calls)
+
+    def test_emergency_stop(self):
+        r, calls = self.invoke("--grip", "right", "0.2", ESTOP="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Emergency stop", r.stderr)
+        self.assertFalse(calls)
+
+    def test_base_transform_does_not_affect_joint_timing(self):
+        with patch.object(settings, "ROOT", self.root):
+            c = settings.profile(True, "desktop")
+        a = c["arms"]["right"]
+        q = np.array([0.0, 0.5, -1.0, 0.0, 0.0, 0.0])
+        with self.assertRaises(ValueError):
+            fk(q, a)
+        steps = [[0.10, q + [0.1, 0, 0, 0, 0, 0]]]
+        before = path(q, steps, a, c["motion"])
+        a.update(base_xyz=[2.0, -1.0, 5.0], base_rpy=[0.0, 0.3, -1.0])
+        np.testing.assert_allclose(before, path(q, steps, a, c["motion"]))
+
+    def test_ambiguous_container(self):
+        with patch.object(
+            subprocess, "check_output", return_value="a-tools-1\nb-tools-1\n"
+        ):
+            with self.assertRaisesRegex(RuntimeError, "containers.tools"):
+                settings.container({"profile": "desktop", "containers": {}}, "tools")
