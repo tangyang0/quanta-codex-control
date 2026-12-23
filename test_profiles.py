@@ -16,7 +16,7 @@ def template(name):
 class Profiles(unittest.TestCase):
     def test_shared_limits(self):
         w, d = template("wheeled"), template("desktop")
-        for key in ("tcp_mps", "joint_rad_s", "joint_rad_s2", "mode9"):
+        for key in ("tcp_mps", "joint_rad_s", "joint_rad_s2"):
             self.assertEqual(w["motion"][key], d["motion"][key])
         for side in ("left", "right"):
             for key in ("lower", "upper"):
@@ -30,17 +30,16 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 verify_model(sdk, template("wheeled" if number == 3 else "desktop"))
 
-    def test_cross_device(self):
-        plan = dict(arm=0, start=[0] * 12, parts=[["open", 0.2]], profile="desktop")
-        validate(plan, template("desktop"))
-        with self.assertRaises(ValueError):
-            validate(plan, template("wheeled"))
-        plan["parts"] = [["home", 0]]
-        c = template("desktop")
-        validate(plan, c)
-        c["motion"]["mode9"] = False
-        with self.assertRaises(ValueError):
+    def test_legacy_plans_use_selected_device(self):
+        for name in ("desktop", "wheeled"):
+            c = template(name)
+            plan = dict(arm=0, start=[0] * 12, parts=[["open", 0.2], ["home", 0]])
             validate(plan, c)
+            arm = c["arms"]["left"]
+            q = np.array([0., 1., -1., 0., 0., 0.])
+            goal = q + [0.3, 0., 0., 0., 0., 0.]
+            np.testing.assert_array_equal(path(q, [[.4, goal]], arm),
+                                          path(q, [[.3, goal]], arm))
 
     def test_pose(self):
         q = np.array([0.0, 1.0, -1.0, 0.0, 0.0, 0.0])

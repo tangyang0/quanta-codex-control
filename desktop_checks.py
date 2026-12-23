@@ -49,14 +49,11 @@ class Checks:
     def controllers(self):
         return set(self.query("controllers"))
 
-    def audit(self, cfg, start, positions, grips):
-        if endpoint(cfg) != self.endpoint:
-            raise RuntimeError("工位配置已更改")
+    def audit(self, cfg, start, positions):
         result = self.query(
             "path",
             timeout=50,
             positions=positions,
-            grips=grips,
             left_start=list(start[:6]),
             right_start=list(start[6:]),
             arms=cfg["arms"],

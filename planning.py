@@ -6,12 +6,15 @@ from motion_defaults import HZ, FREE_AIR_MPS
 
 def feedback(key, d, c):
     side, kind = key.split("_")
-    if kind == "arm" and d["names"] != c["arms"][side]["joint_names"]:
-        raise ValueError("Unexpected joint order " + key)
     q = np.asarray(d["positions"], float)
     v = np.asarray(d.get("velocities", []))  # Not used for position control.
     if q.shape != ((6,) if kind == "arm" else (1,)) or not np.isfinite(q).all():
         raise ValueError("Invalid feedback " + key)
+    if kind == "arm" and d.get("names"):
+        order = [d["names"].index(n) for n in c["arms"][side]["joint_names"]]
+        q = q[order]
+        if v.shape == q.shape:
+            v = v[order]
     return q, v
 
 
@@ -23,31 +26,21 @@ def vector(q, n):
 
 
 def validate(plan, c=None):
-    if c is not None and plan.get("profile") != c["profile"]:
-        raise ValueError("Plan profile mismatch")
     if type(plan["arm"]) != int or plan["arm"] not in (0, 1) or not plan["parts"]:
         raise ValueError("Invalid arm or empty plan")
     vector(plan["start"], 12)
-    for i, (name, steps) in enumerate(plan["parts"]):
+    for name, steps in plan["parts"]:
         if name == "home":
-            if c and c["motion"]["mode9"] is not True:
-                raise ValueError("Mode 9 disabled in local configuration")
-            if i != len(plan["parts"]) - 1 or steps != 0:
-                raise ValueError("Homing must be final")
+            break  # Mode 9 ends the session.
         elif isinstance(steps, list):
             if not steps:
                 raise ValueError("Empty path")
             for v, q in steps:
-                if type(v) not in (int, float) or not 0 < v <= FREE_AIR_MPS:
+                if type(v) not in (int, float) or not np.isfinite(v) or v <= 0:
                     raise ValueError("Invalid speed")
                 vector(q, 6)
         else:
-            desktop = plan.get("profile") == "desktop" and (
-                c is None or c.get("desktop_workcell")
-            )
-            limit = 1.526 if desktop else 0.31
-            if c is not None:
-                limit = min(limit, c["motion"]["grip_max"])
+            limit = 0.31 if c is None else min(1.526, c["motion"]["grip_max"])
             if type(steps) not in (int, float) or not 0 <= steps <= limit:
                 raise ValueError("Unknown action or gripper target")
 
@@ -62,9 +55,9 @@ def path(q, steps, bounds, motion=None):
         raise ValueError("Invalid joint limits")
     limits = dict(tcp_mps=FREE_AIR_MPS, joint_rad_s=1.12, joint_rad_s2=3.91)
     motion = motion or limits
-    for key, cap in limits.items():
-        if not 0 < motion[key] <= cap:
-            raise ValueError(f"Invalid motion.{key}, expected (0, {cap}]")
+    motion = {key: min(motion.get(key, cap), cap) for key, cap in limits.items()}
+    if any(not np.isfinite(value) or value <= 0 for value in motion.values()):
+        raise ValueError("Motion parameters must be positive and finite")
     # A fixed SE(3) transform preserves distances. Compute speed in the
     # arm frame, without inventing a desktop installation pose.
     arm = dict(

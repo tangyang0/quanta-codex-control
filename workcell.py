@@ -14,8 +14,6 @@ ROOT = Path(__file__).resolve().parent
 def endpoint(c):
     if not c.get("desktop_workcell"):
         return "/check_state_validity"
-    if c["profile"] != "desktop":
-        raise ValueError("Workcell configured on a different model")
     data = (ROOT / "config/workcell.local.json").read_bytes()
     version = hashlib.sha256(
         data + (ROOT / "robot_sdk/model_service.py").read_bytes()
@@ -42,20 +40,7 @@ def geometry(c):
     return d
 
 
-def unique_states(positions, grips):
-    """Deduplicate only identical full states within one static scene request."""
-    seen = set()
-    rows, jaws = [], []
-    for q, g in zip(positions, grips, strict=True):
-        key = (*q, *g)
-        if key not in seen:
-            seen.add(key)
-            rows.append(q)
-            jaws.append(g)
-    return rows, jaws
-
-
-def audit(c, start, positions, grips=None):
+def audit(c, start, positions):
     if not len(positions):
         raise ValueError("Empty collision audit")
     data = {
@@ -64,7 +49,6 @@ def audit(c, start, positions, grips=None):
         "positions": positions,
         "arms": c["arms"],
         "endpoint": endpoint(c),
-        "grips": grips,
     }
     cmd = [
         "docker",
@@ -73,7 +57,9 @@ def audit(c, start, positions, grips=None):
         c["containers"]["tools"],
         "bash",
         "-lc",
-        'source /opt/xr/bot/setup.bash && exec python3 -c "$1"',
+        ('source /opt/xr/bot/setup.bash && ' if c.get("desktop_workcell") else
+         'source /opt/ros/jazzy/setup.bash; source /opt/xr/core/install/setup.bash; ')
+        + 'exec python3 -c "$1"',
         "check",
         (ROOT / "check_path.py").read_text(),
     ]

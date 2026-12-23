@@ -156,7 +156,6 @@ def inspect(c, photos, verbose=False):
             version=info.software_version,
             spacing_mm=spacing,
             requested_views=views,
-            enabled=c.get("motion_enabled", True),
             arms={},
         )
         for side in SIDES:
@@ -337,7 +336,6 @@ def main():
         r["controllers"].get(c["controllers"]["safety"]),
     )
     print("工位综合检查", r["service"])
-    print("机器人运动开关", r["enabled"])
     if args.photos:
         print("现场单帧", save_photos(r["frames"]))
     for note in notices(r):

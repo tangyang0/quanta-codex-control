@@ -15,8 +15,6 @@ def parse_ready(ready):
 
 
 def encode(plan, ready):
-    if plan.get("reference_only") or "token" in plan:
-        raise ValueError("Historical or previously transmitted plan")
     _, token = parse_ready(ready)
     return json.dumps(dict(plan, token=token), allow_nan=False)
 

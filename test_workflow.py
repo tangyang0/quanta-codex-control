@@ -83,12 +83,11 @@ def output(cmd,**kwargs):
 def check(cmd,**kw):
     assert 'check' in cmd and json.loads(kw['input'])['positions']
     data=json.loads(kw['input'])
-    if 'grips' in data:
-        assert data['endpoint'].startswith('/quanta_desktop/workcell_')
-        assert len(data['positions'])==len(data['grips'])
-        record('workcell',data['grips'][-1][1])
-        if 'J4_SCALE' in os.environ:
-            record('audited_j4', data['positions'][0][3], data['positions'][-1][3])
+    assert 'grips' not in data
+    if 'J4_SCALE' in os.environ:
+        record('audited_j4', data['positions'][0][3], data['positions'][-1][3])
+    if 'AUDIT' in os.environ:
+        Path(os.environ['AUDIT']).write_text(json.dumps(data['positions']))
     record('MoveIt')
     if os.getenv('COLLISION')=='1':raise RuntimeError('collision')
 subprocess.check_output=output
@@ -217,11 +216,12 @@ class Workflow(unittest.TestCase):
         self.assertIn("right_gripper_controller", r.stderr)
         self.assertNotIn("SetPosition", calls)
 
-    def test_workcell_uses_both_gripper_poses(self):
+    def test_workcell_grip_does_not_need_opposite_telemetry(self):
         self.use_workcell()
         r, calls = self.invoke("--grip", "left", "0.2", MISSING_STREAM="right_gripper")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertNotIn("SetPosition", calls)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("SetPosition left", calls)
+        self.assertNotIn("MoveIt", calls)
 
     def test_first_diagnostic_needs_no_camera_or_homing(self):
         (self.root / "config/desktop.local.json").unlink()
@@ -330,7 +330,7 @@ class Workflow(unittest.TestCase):
         self.use_workcell()
         r, calls = self.invoke("--grip", "right", "0.2")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertIn("workcell 0.2", calls)
+        self.assertNotIn("MoveIt", calls)
         self.assertIn("SetPosition right", calls)
         self.assertNotIn("SDK getter", calls)
 
@@ -359,7 +359,10 @@ class Workflow(unittest.TestCase):
             self.assertIn(" end down", r.stdout)
             audit = [l.split() for l in calls.splitlines() if l.startswith("audited_j4 ")]
             self.assertAlmostEqual(float(audit[-1][1]), 0.)
-            self.assertAlmostEqual(float(audit[-1][2]), .005)
+            # The wheel script keeps the first row per five-decimal key.
+            self.assertEqual(round(float(audit[-1][2]), 5), .005)
+            sent = [float(l.split()[1]) for l in calls.splitlines() if l.startswith("j4 ")]
+            self.assertAlmostEqual(sent[-1], .005)
 
     def test_live_start_checked_on_robot(self):
         self.write_trim("down", .005)
@@ -385,12 +388,21 @@ class Workflow(unittest.TestCase):
         self.assertIn("SetPosition right 1.526", calls)
         self.assertNotIn("SetJointPositions", calls)
 
-    def test_desktop_open_collision(self):
+    def test_identical_moveit_samples(self):
         self.use_workcell()
-        r, calls = self.invoke("--full-open", COLLISION="1")
+        for profile in ("wheeled", "desktop"):
+            r, _ = self.invoke("--jog-deg", "right", "1", "2",
+                               profile=profile, AUDIT=profile, MODEL="unavailable")
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.root / "desktop").read_text(),
+                         (self.root / "wheeled").read_text())
+
+    def test_desktop_moveit_collision(self):
+        self.use_workcell()
+        r, calls = self.invoke("--jog-deg", "right", "1", "2", COLLISION="1")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("workcell 1.526", calls)
-        self.assertNotIn("SetPosition", calls)
+        self.assertIn("MoveIt", calls)
+        self.assertNotIn("SetJointPositions", calls)
 
     def test_rejected_path(self):
         r, calls = self.invoke("--jog-deg", "right", "1", "2", COLLISION="1")

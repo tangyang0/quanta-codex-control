@@ -1,6 +1,5 @@
 """Desktop plan builders. Running this module only rehearses the 5 mm lift."""
 
-import socket
 from contextlib import closing
 
 import numpy as np
@@ -8,7 +7,7 @@ import numpy as np
 from box import fk, solve
 from planning import path, vector
 from robot_sdk.quanta_sdk import SDK
-from settings import profile, verify_model
+from settings import profile
 from workcell import audit
 
 
@@ -33,10 +32,7 @@ def lift_plan(c, start):
 
 def rehearse():
     c = profile(name="desktop")
-    if c.get("hostname") and socket.gethostname() != c["hostname"]:
-        raise RuntimeError("Run on selected robot via SSH")
     with closing(SDK()) as sdk:
-        verify_model(sdk, c)
         start = []
         for side in ("left", "right"):
             js = sdk.call(

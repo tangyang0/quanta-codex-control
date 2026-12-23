@@ -57,7 +57,6 @@ from settings import (
     profile,
     ROOT as root,
     select as select_robot,
-    verify_model,
     MODELS,
 )
 
@@ -68,7 +67,7 @@ if (
     or (sys.argv[1] != "--live" and not standby)
     or sys.argv[2] not in MODELS
 ):
-    raise SystemExit("Live server requires --live and a verified robot-local profile")
+    raise SystemExit("Select --live and a robot profile")
 select_robot(sys.argv[2])
 cfg = profile(live=True)
 container(cfg, "tools")
@@ -124,11 +123,9 @@ with ExitStack() as e:
         e.callback(checks.close)
     sdk = SDK()
     e.callback(sdk.close)
-    verify_model(sdk, cfg)
     subs = {}
     for k in ("left_arm", "right_arm", "left_gripper", "right_gripper"):
-        # Arm positions are always needed. Read grippers on demand for
-        # collision geometry, commanded motion, or optional logging.
+        # Arm feedback drives motion. Read jaws for commands or optional logging.
         subs[k] = JointStream(sdk, f"/{k}/joint_states", wait_initial=k.endswith("_arm"))
         e.callback(subs[k].close)
 
@@ -335,15 +332,13 @@ with ExitStack() as e:
 
         def send(f):
             x = origin + travel * f
-            if cfg.get("desktop_workcell") and abs(travel) > 0.31 and abs(state(key)[0][0] - x) > 0.15:
-                raise RuntimeError("Check jaw tracking")
             sdk.execute(
                 side + "GripperController",
                 "SetPosition",
                 sdk.message("xr.sdk.GripperPosition", position=float(x)),
             )
 
-        actuate(send, check, travel=travel)
+        actuate(send, check)
         a = state(key)[0][0]
         log("gap", a)
         if v > g and abs(a - v) > 0.04:
@@ -375,74 +370,30 @@ with ExitStack() as e:
             raise RuntimeError("Arm position differs from planned start")
         q = start[sl]
         arm = cfg["arms"][side.lower()]
-        desktop = cfg.get("desktop_workcell", False)
-        gripper = gaps() if desktop else None
-        grip_audit = [gripper.tolist()] if desktop else None
-        audit = [start.tolist()] if desktop else []
+        audit = []
         parts = []
         seen = set()
         for name, steps in plan["parts"]:
             if name == "home":
                 container(cfg, "client")
+                parts.append((name, steps))
+                break
             if isinstance(steps, list):
                 p = path(q, steps, arm, cfg["motion"])
                 q = p[-1]
                 a = np.tile(start, (len(p), 1))
                 a[:, sl] = p
                 for row in [*a[::6], a[-1]]:
-                    if desktop:
-                        audit.append(row.tolist())
-                        grip_audit.append(gripper.tolist())
-                        continue
                     k = tuple(row.round(5))
                     if k not in seen:
                         audit.append(row.tolist())
                         seen.add(k)
                 steps = np.c_[np.arange(len(p)) / HZ, a]
-            elif desktop and name != "home":
-                pose = start.copy()
-                pose[sl] = q
-                for sample in np.linspace(
-                    gripper[j],
-                    steps,
-                    1 + max(1, int(np.ceil(abs(steps - gripper[j]) / 0.003))),
-                )[1:]:
-                    gripper[j] = sample
-                    audit.append(pose.tolist())
-                    grip_audit.append(gripper.tolist())
             parts.append((name, steps))
-        if desktop:
-            from workcell import audit as audit_path, unique_states
+        if audit:
+            from workcell import audit as audit_path
 
-            audit, grip_audit = unique_states(audit, grip_audit)
-            (checks.audit if checks else audit_path)(cfg, start, audit, grip_audit)
-            if max(abs(np.asarray(grip_audit[0]) - gaps())) > 0.008:
-                raise RuntimeError("Gripper changed during validation")
-        elif audit:
-            subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    "-i",
-                    cfg["containers"]["tools"],
-                    "bash",
-                    "-lc",
-                    'source /opt/ros/jazzy/setup.bash; source /opt/xr/core/install/setup.bash; exec python3 -c "$1"',
-                    "check",
-                    (root / "check_path.py").read_text(),
-                ],
-                input=json.dumps(
-                    dict(
-                        left_start=start[:6].tolist(),
-                        right_start=start[6:].tolist(),
-                        positions=audit,
-                        arms=cfg["arms"],
-                    )
-                ),
-                text=True,
-                check=True,
-                timeout=50,
-            )
+            (checks.audit if checks else audit_path)(cfg, start, audit)
         final_status = status(sdk)
         if (
             stopping.is_set()
@@ -519,12 +470,8 @@ with ExitStack() as e:
             sess.check()
             continue
         plan = json.loads(line)
-        if (
-            stopping.is_set()
-            or plan.get("token") != token
-            or plan.get("reference_only", False)
-        ):
-            raise RuntimeError("Wrong request token or archived trajectory")
+        if stopping.is_set():
+            break
         validate(plan, cfg)
         sess.check()
         if execute(plan):

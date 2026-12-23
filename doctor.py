@@ -56,7 +56,7 @@ def inspect_robot(c, full=False):
             ],
         ),
     ]:
-        if role == "client" and (not full or not c["motion"]["mode9"]):
+        if role == "client" and not full:
             continue
         setup = (
             "source /opt/ros/jazzy/setup.bash && source /opt/xr/core/install/setup.bash"

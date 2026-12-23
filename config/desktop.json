@@ -80,8 +80,7 @@
     "tcp_mps": 0.3,
     "joint_rad_s": 1.12,
     "joint_rad_s2": 3.91,
-    "grip_max": 1.526,
-    "mode9": true
+    "grip_max": 1.526
   },
   "controllers": {
     "left_arm_joint": "left_arm_joint_controller",

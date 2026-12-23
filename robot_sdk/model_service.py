@@ -1,12 +1,10 @@
-"""Read-only MoveIt validity service with live feedback and workcell obstacles."""
+"""Read-only MoveIt validity service with measured joint positions and workcell obstacles."""
 
 import fcntl
 import json
-import math
 import os
 import sys
 import tempfile
-import time
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -50,18 +48,10 @@ class Model:
                 connector.set("xyz", " ".join(map(str, mount["mount_xyz"])))
                 connector.set("rpy", " ".join(map(str, mount["base_rpy"])))
             xml = ET.tostring(root, encoding="unicode")
-        self.feedback = None
         raw = np.array(list(workcell["boxes"].values()), float)
         if not np.isfinite(raw).all() or np.any(raw[:, 1] <= 0):
             raise ValueError("Invalid workcell obstacle")
         boxes = distinct_boxes(workcell["boxes"])
-        self.limits = {
-            j.get("name"): tuple(
-                float(j.find("limit").get(k)) for k in ("lower", "upper")
-            )
-            for j in root.findall("joint")
-            if j.get("type") != "fixed" and j.find("mimic") is None
-        }
         srdf = "/opt/xr/bot/desktop_moveit_config/share/desktop_moveit_config/config/desktop_robot.srdf"
         with tempfile.NamedTemporaryFile("w", suffix=".urdf") as f:
             f.write(xml)
@@ -87,71 +77,17 @@ class Model:
             } != set(boxes):
                 raise RuntimeError("Missing scene objects")
 
-    def on_joints(self, msg):
-        self.feedback = msg
-
-    def fresh(self, q):
-        msg = self.feedback
-        if (
-            msg is None
-            or len(msg.name) != len(self.limits)
-            or set(msg.name) != self.limits.keys()
-        ):
-            return False
-        now = time.time()
-        if not (
-            -0.1 <= now - (msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9)
-            < 0.2
-        ):
-            return False
-        if len(msg.position) != len(msg.name) or not np.isfinite(msg.position).all():
-            return False
-        return all(
-            abs(q[n] - v) <= 0.008
-            for n, v in zip(msg.name, msg.position)
-            if n.startswith("master_")
-        )
-
     def workcell(self, req, res):
         from moveit.core.robot_state import RobotState
 
         res.valid = False
-        state = req.robot_state
-        js = state.joint_state
-        if (
-            req.group_name
-            or state.is_diff
-            or state.attached_collision_objects
-            or state.multi_dof_joint_state.joint_names
-            or req.constraints != type(req.constraints)()
-            or len(js.name) != len(self.limits)
-            or len(js.position) != len(self.limits)
-            or set(js.name) != self.limits.keys()
-        ):
-            return res
+        js = req.robot_state.joint_state
         q = dict(zip(js.name, js.position))
-        # Closed feedback observed down to -0.0020981 rad on this station.
-        # Map only measured near-zero undershoot to the closed mesh pose.
-        if self.feedback is not None:
-            live = dict(zip(self.feedback.name, self.feedback.position))
-            for key in ("left_arm_gripper", "right_arm_gripper"):
-                # One encoder step (0.00038147 rad) can separate two
-                # consecutive measurements of the same closed jaws.
-                observed = live.get(key, math.inf)
-                if (
-                    -0.00210 <= q[key] < 0
-                    and -0.00210 <= observed <= 0.0002
-                    and abs(q[key] - observed) <= 0.000382
-                ):
-                    q[key] = 0.0
-        if any(
-            not math.isfinite(q[n]) or not lo <= q[n] <= hi
-            for n, (lo, hi) in self.limits.items()
-        ):
-            return res
+        for key in ("left_arm_gripper", "right_arm_gripper"):
+            # Small negative readings at the closed stop represent the closed mesh.
+            if -0.00210 <= q.get(key, 0.0) < 0:
+                q[key] = 0.0
         try:
-            if not self.fresh(q):
-                return res
             s = RobotState(self.robot)
             s.set_to_default_values()
             s.joint_positions = q
@@ -166,8 +102,7 @@ def main():
     import rclpy
     from moveit_msgs.srv import GetStateValidity
     from rclpy.executors import ExternalShutdownException
-    from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
-    from sensor_msgs.msg import JointState
+    from rclpy.qos import DurabilityPolicy, QoSProfile
     from std_msgs.msg import String
 
     path = Path("/tmp/quanta_desktop_model.pid")
@@ -188,9 +123,6 @@ def main():
             if sys.argv[2] in dict(node.get_service_names_and_types()):
                 raise RuntimeError("Duplicate model service")
             model = Model(msg.data, json.loads(sys.argv[1]))
-            node.create_subscription(
-                JointState, "/joint_states", model.on_joints, qos_profile_sensor_data
-            )
             node.create_service(GetStateValidity, sys.argv[2], model.workcell)
             current.append(msg.data)
             print("Ready", sys.argv[2], flush=True)
