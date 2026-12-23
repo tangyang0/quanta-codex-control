@@ -21,6 +21,21 @@ class TrialTest(unittest.TestCase):
         self.c["motion"].update(tcp_mps=0.005, joint_rad_s=0.025, joint_rad_s2=0.1)
         self.q = [0.0] * 6 + [0.0, 0.01, -0.025, 0.08, 0.0, 0.0]
 
+    def test_desktop_opening(self):
+        from client import grip
+        c=self.c | dict(desktop_workcell=True)
+        for side in ("left","right"):
+            p=grip(c,self.q,side,1.526)
+            with self.assertRaises(ValueError):
+                validate(p,c)
+            p["name"]="desktop_opening"
+            validate(p,c)
+            for change in (dict(parts=p["parts"]*2),dict(parts=[["set_gripper",1.527]]),dict(parts=[["set_gripper",-0.1]])):
+                with self.assertRaises(ValueError):
+                    validate(p | change,c)
+            with self.assertRaises(ValueError):
+                validate(p,self.c)
+
     def test_open_only(self):
         c = self.c | dict(desktop_workcell=True)
         plan = trial_plan(c, self.q, "full-open")

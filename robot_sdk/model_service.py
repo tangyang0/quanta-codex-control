@@ -188,7 +188,7 @@ class Model:
         ):
             return res
         q = dict(zip(js.name, js.position))
-        # Closed jaws on this desktop report -0.0005722 rad after mode entry.
+        # Closed feedback observed down to -0.001717 rad on this station.
         # Map only measured near-zero undershoot to the closed mesh pose.
         if self.feedback is not None:
             live = dict(zip(self.feedback.name, self.feedback.position))
@@ -198,7 +198,7 @@ class Model:
                     and abs(q[key]) <= 0.0002
                     and abs(live.get(key, math.inf)) <= 0.0002
                 )
-                if -0.0006 <= q[key] < 0 and (live.get(key) == q[key] or jitter):
+                if -0.002 <= q[key] < 0 and (live.get(key) == q[key] or jitter):
                     q[key] = 0.0
         if any(
             not math.isfinite(q[n]) or not lo <= q[n] <= hi

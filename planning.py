@@ -33,6 +33,15 @@ def full_open_trial(plan, c):
     )
 
 
+def desktop_opening(plan, c):
+    """One desktop G1 setpoint; ordinary task plans retain their grip_max."""
+    return (plan.get("profile") == "desktop"
+            and plan.get("name") == "desktop_opening"
+            and len(plan["parts"]) == 1
+            and plan["parts"][0][0] == "set_gripper"
+            and (c is None or c.get("desktop_workcell") is True))
+
+
 def validate(plan, c=None):
     if c is not None and plan.get("profile") != c["profile"]:
         raise ValueError("Plan profile mismatch")
@@ -54,7 +63,7 @@ def validate(plan, c=None):
                 vector(q, 6)
         else:
             limit = 0.31 if c is None else min(0.31, c["motion"]["grip_max"])
-            if full_open_trial(plan, c):
+            if full_open_trial(plan, c) or desktop_opening(plan, c):
                 limit = 1.526
             if type(steps) not in (int, float) or not 0 <= steps <= limit:
                 raise ValueError("Unknown action or gripper target")
