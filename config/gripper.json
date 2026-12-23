@@ -1,0 +1,22 @@
+{
+  "model": "rm001_g1_gripper_dvt1",
+  "source": "EX001 runtime URDF identified by assemblies.json/wheeled. Identical geometry on left and right arm.",
+  "motor": {"axis": [1,0,0], "urdf_range_rad": [0,1.526], "urdf_velocity_rad_s": 23.0},
+  "controller_reference": {
+    "range_rad": [0,1.53],
+    "scope": "Recorded G1 controller configuration, 2026-11-13. Not an SDK-wide limit or a command setting."
+  },
+  "task_limit_source": "motion.grip_max in the selected profile and the command limits in planning.py",
+  "finger_axis": [0,0,1],
+  "fingers": {
+    "left": {"pivot_m": [0.077,0.025,-0.01], "multiplier": 0.5, "offset_rad": -0.065, "range_rad": [-0.065,0.698], "tip_m": [0.14,-0.015,0]},
+    "right": {"pivot_m": [0.077,-0.025,-0.01], "multiplier": -0.5, "offset_rad": 0.065, "range_rad": [-0.698,0.065], "tip_m": [0.14,0.015,0]}
+  },
+  "parallel_fingers_motor_rad": 0.13,
+  "frames": {
+    "gripper_base_link": {"parent": "link6", "xyz_m": [0,0,0], "rpy_rad": [0,0,0]},
+    "tcp": {"parent": "gripper_base_link", "xyz_m": [0.217,0,-0.010], "rpy_rad": [0,0,0]},
+    "gripper_camera_base_link": {"parent": "gripper_base_link", "xyz_m": [0.089,0,0.032], "rpy_rad": [0,0.209439510239375,0]},
+    "gripper_camera_color_frame": {"parent": "gripper_camera_base_link", "xyz_m": [0.0148,0,0], "rpy_rad": [-1.5708,0,-1.5708]}
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "desktop": {
+    "source": "X-Square-Robot/sdk_robot@fb48e143f78251ffc7fff12bd727f7e31b21ef38/urdf/desktop/slave/urdf/01_fx001_slave_a_asm.SLDASM.urdf",
+    "sha256": "c08510082f7e4fc4def0e0791134fa2454dffd063c559514dc6db696f9ca49ef",
+    "scope": "FX001 slave assembly only. Shared arm6 and G1 tool are assumptions beyond the mounting links. camera_link is a housing frame.",
+    "root": "slave_base_link",
+    "spacing_m": 0.580,
+    "mounts": {"left": "left_arm_link", "right": "right_arm_link"},
+    "frames": {
+      "left_arm_link": {"parent": "slave_base_link", "xyz_m": [0,0.29,0.03], "rpy_rad": [0,0,0]},
+      "right_arm_link": {"parent": "slave_base_link", "xyz_m": [0,-0.29,0.03], "rpy_rad": [0,0,0]},
+      "camera_base_Link": {"parent": "slave_base_link", "xyz_m": [0.0659390710164097,-0.00787000000000002,0.568808224142861], "rpy_rad": [0,0,0]},
+      "camera_link": {"parent": "camera_base_Link", "xyz_m": [0.0161720404149918,0,-0.0188017315377034], "rpy_rad": [3.14159265358979,0.71034900556159,3.14159265358979]}
+    }
+  },
+  "wheeled": {
+    "source": "EX001 Quanta X1 Pro runtime quanta_full.urdf",
+    "sha256": "03f25d2f8eaab776045b8c0aa7e81ba58148206f0fe6b7e084d3545829a3ca46",
+    "scope": "Arm mounts and front RGB-D at head yaw = pitch = 0. Identity links collapsed. Reference lift from the weighing setup.",
+    "root": "base_link",
+    "spacing_m": 0.532,
+    "mounts": {"left": "left_arm_base_link", "right": "right_arm_base_link"},
+    "lift": {"frame": "lift_link", "axis": [0,0,1], "range_m": [0,0.78], "reference_m": 0.400},
+    "frames": {
+      "lift_link": {"parent": "base_link", "xyz_m": [-0.0385,0,0.36], "rpy_rad": [0,0,0]},
+      "left_arm_base_link": {"parent": "lift_link", "xyz_m": [0.2305,0.266,0], "rpy_rad": [0,0,0]},
+      "right_arm_base_link": {"parent": "lift_link", "xyz_m": [0.2305,-0.266,0], "rpy_rad": [0,0,0]},
+      "head_yaw_link": {"parent": "lift_link", "xyz_m": [0.1595,0,0.3745], "rpy_rad": [0,0,0]},
+      "head_pitch_link": {"parent": "head_yaw_link", "xyz_m": [0,0,0.062], "rpy_rad": [0,0,0]},
+      "camera_head_front_link": {"parent": "head_pitch_link", "xyz_m": [0.023835,-0.00767,0.072827], "rpy_rad": [0,0.59865,0]},
+      "camera_head_front_color_optical_frame": {"parent": "camera_head_front_link", "xyz_m": [0.01448,0.00767,0.0123], "rpy_rad": [-1.5707963267949,0,-1.5707963267949]},
+      "camera_head_front_depth_optical_frame": {"parent": "camera_head_front_link", "xyz_m": [0.01258,0.02,0.0123], "rpy_rad": [-1.5707963267949,0,-1.5707963267949]}
+    }
+  }
+}

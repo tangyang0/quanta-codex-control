@@ -37,8 +37,11 @@ git pull --ff-only
 | 读秤、估算下一批次数、生成取放计划 | [称量示例](examples/weigh/README.md) |
 | 从标定、像素和深度计算坐标，规划夹取和倾倒 | [视觉和操作函数](examples/geometry.md) |
 | 换机器人、对照 URDF、换算安装位置 | [机型和机械参数](config/README.md) |
+| 断网计算双臂 TCP、夹指和相机位置 | [标称模型与规划示例](config/README.md#不接机器人时怎样规划) · [坐标系与零位](docs/coordinate_frames.md) · [模型来源](docs/model_sources.md) |
 
 每次任务结束，Codex 按项目 Skill 把结果记在本机。新会话可查询同一副本的记录。随仓库分发的案例单独整理，原始视频、日志和实机配置不随 Git 传输。没有后台训练进程。直接调用控制脚本时不会自动写入任务结论。
+
+没有实机时运行 `.venv/bin/python arm_model.py --profile desktop --nominal` 即可算出双臂零位。桌面版使用厂家 FX001 从臂装配，暂按原机六轴和 G1 夹爪计算。轮式版换成 `wheeled`，称量参考升降位置为 0.40 m。离线标称值不会写入设备配置。
 
 ## 1. 在机器人主机安装
 
