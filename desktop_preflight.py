@@ -27,6 +27,7 @@ CAMERAS = ("front", *SIDES)
 def assembly_spacing(urdf, scene):
     """Compare the fixed mounting joints against the unmodified vendor assembly."""
     root = ET.parse(urdf).getroot()
+    nominal = scene.get("nominal_arms", scene["arms"])
     mounts = []
     for side in SIDES:
         joint = root.find(f"joint[@name='{side}_arm_joint']")
@@ -44,7 +45,7 @@ def assembly_spacing(urdf, scene):
             expected = np.array(
                 [float(x) for x in joint.find("origin").get(attr, "").split()]
             )
-            actual = np.asarray(scene["arms"][side][key], float)
+            actual = np.asarray(nominal[side][key], float)
             if (
                 actual.shape != (3,)
                 or expected.shape != (3,)
@@ -283,7 +284,7 @@ def main():
         print("运动单元 [状态, 错误数]", r["units"])
         print("SDK 电机状态话题发布者数量", r["motor_publishers"])
         if r.get("spacing_mm") is not None:
-            print(f"官方 URDF 装配参数匹配，左右安装间距 {r['spacing_mm']:.2f} mm")
+            print(f"官方 URDF 标称装配匹配，标称间距 {r['spacing_mm']:.2f} mm")
         for side, (q, grip) in r["arms"].items():
             print(side, "rad", np.round(q, 5).tolist(), "夹爪", round(grip, 5))
         print(

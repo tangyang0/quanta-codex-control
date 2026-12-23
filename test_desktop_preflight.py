@@ -57,6 +57,11 @@ class DesktopPreflight(unittest.TestCase):
             xml += f'<joint name="{side}_arm_joint" type="fixed"><parent link="slave_base_link"/><child link="{side}_arm_link"/><origin xyz="0 {y} 0.03" rpy="0 0 0"/></joint>'
         xml += "</robot>"
         self.assertAlmostEqual(dp.assembly_spacing(StringIO(xml), scene), 580.0)
+        # The URDF describes mounting hardware, not the fitted optical frame.
+        calibrated = scene | {"nominal_arms": scene["arms"], "arms": {
+            k: v | {"base_rpy": [0.01, 0.02, 0.03]} for k, v in scene["arms"].items()
+        }}
+        self.assertAlmostEqual(dp.assembly_spacing(StringIO(xml), calibrated), 580.0)
         for bad in (
             xml.replace("0.29", "0.5"),
             xml.replace("0.03", "0.1455"),
