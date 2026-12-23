@@ -1,0 +1,97 @@
+import json
+import unittest
+from copy import deepcopy
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+import workcell
+from client import encode
+from desktop_scale import DIGITS, decode
+from desktop_trial import trial_plan, lift_plan
+from planning import validate
+
+
+class TrialTest(unittest.TestCase):
+    def setUp(self):
+        self.c = json.loads((Path(__file__).parent / "config/desktop.json").read_text())
+        self.c["arms"]["right"].update(base_xyz=[0, 0, 0.1155], base_rpy=[0] * 3)
+        self.c["motion"].update(tcp_mps=0.005, joint_rad_s=0.025, joint_rad_s2=0.1)
+        self.q = [0.0] * 6 + [0.0, 0.01, -0.025, 0.08, 0.0, 0.0]
+
+    def test_open_only(self):
+        c = self.c | dict(desktop_workcell=True)
+        plan = trial_plan(c, self.q, "full-open")
+        validate(plan, c)
+        with self.assertRaises(ValueError):
+            validate(plan, self.c)
+        for change in (dict(arm=0), dict(parts=[["open", 1.53]]),
+                       dict(name="ordinary"), dict(parts=plan["parts"] * 2)):
+            with self.assertRaises(ValueError):
+                validate(plan | change, c)
+
+    def test_trials_and_standard_plan(self):
+        for key in ("first-grip", "trial-close", "first-lift"):
+            validate(trial_plan(self.c, self.q, key), self.c)
+        from client import grip
+        validate(grip(self.c, self.q, "left", 0.2), self.c)
+
+    def test_once_from_ready(self):
+        plan, curve = lift_plan(self.c, self.q)
+        self.assertGreater(len(curve), 190)
+        line = "0 ready " + json.dumps(self.q) + " " + "b" * 24
+        encoded = json.loads(encode(plan, line))
+        self.assertEqual(encoded["start"], self.q)
+        self.assertEqual(encoded["token"], "b" * 24)
+        with self.assertRaises(ValueError):
+            encode(plan | {"start": [0.2]*12}, line)
+
+    def test_nominal_desktop_assembly(self):
+        cfg = deepcopy(self.c)
+        cfg.update(device_sn="fixture")
+        fixture = {"device_sn": "fixture", "arms": {}}
+        for side, y in (("left", 0.290), ("right", -0.290)):
+            arm = {"base_xyz": [0.0, y, 0.1455], "base_rpy": [0.0, 0.0, 0.0]}
+            cfg["arms"][side].update(arm)
+            fixture["arms"][side] = arm | {"mount_xyz": [0.0, y, 0.030]}
+        with patch.object(Path, "read_text", return_value=json.dumps(fixture)):
+            self.assertEqual(workcell.geometry(cfg), fixture)
+            with self.assertRaises(ValueError):
+                workcell.geometry(cfg | {"device_sn": "other"})
+            cfg["arms"]["left"]["base_xyz"] = [0.0, 0.29, 0.03]
+            with self.assertRaises(RuntimeError):
+                workcell.geometry(cfg)
+
+    def test_no_preview_fallback(self):
+        self.assertEqual(workcell.endpoint(self.c), "/check_state_validity")
+        with patch.object(Path, "read_bytes", return_value=b"a"):
+            service = workcell.endpoint(self.c | {"desktop_workcell": True})
+        self.assertNotIn("preview", service)
+        with patch.object(Path, "read_bytes", return_value=b"b"):
+            self.assertNotEqual(
+                service, workcell.endpoint(self.c | {"desktop_workcell": True})
+            )
+        with self.assertRaises(ValueError):
+            workcell.audit(self.c, self.q, [])
+
+    def test_scale(self):
+        enc = {digit: [int(i) * 8 for i in bits] for bits, digit in DIGITS.items()}
+
+        def frames(text):
+            return np.array([[enc[i] for i in text]] * 24)
+
+        self.assertEqual(decode(frames("   000")), Decimal("0.00"))
+        self.assertEqual(decode(frames(" -0123")), Decimal("-1.23"))
+        self.assertEqual(decode(frames("  2000")), Decimal("20.00"))
+        unstable = frames("  2000")
+        unstable[-8:] = frames("  2001")[-8:]
+        for bad in [
+            unstable,
+            frames("      "),
+            np.zeros((3, 6, 7)),
+            np.full((24, 6, 7), 2),
+        ]:
+            with self.assertRaises(ValueError):
+                decode(bad)

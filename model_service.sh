@@ -1,0 +1,32 @@
+#!/bin/bash
+# Robot host only. No motion or controller access.
+set -eu
+cd "$(dirname "$0")"
+container=$(.venv/bin/python - <<'PY'
+import socket
+from contextlib import closing
+from settings import profile,verify_model
+from robot_sdk.quanta_sdk import SDK
+c=profile(name="desktop")
+if socket.gethostname()!=c["hostname"]: raise SystemExit("Wrong host")
+with closing(SDK()) as sdk:
+    verify_model(sdk,c)
+    if sdk.call("System","GetStaticInfo","xr.sdk.RobotStaticInfo").device_sn!=c["device_sn"]:
+        raise SystemExit("Wrong serial")
+print(c["containers"]["tools"])
+PY
+)
+case "${1:-status}" in
+start)
+    service=$(.venv/bin/python -c 'from settings import profile; from workcell import geometry,endpoint; c=profile(name="desktop"); geometry(c); assert c["desktop_workcell"]; print(endpoint(c))')
+    docker exec -d "$container" bash -lc 'source /opt/xr/bot/setup.bash && exec python3 -u -c "$1" "$2" "$3" quanta_desktop_model_only >>/tmp/quanta_desktop_model.log 2>&1' probe "$(cat robot_sdk/model_service.py)" "$(cat config/workcell.local.json)" "$service"
+    ;;
+stop|status)
+    docker exec "$container" bash -c '
+    p=$(cat /tmp/quanta_desktop_model.pid 2>/dev/null)
+    if [[ "$p" =~ ^[1-9][0-9]*$ ]] && [[ -r "/proc/$p/cmdline" ]] && [[ $(tr "\0" "\n" < "/proc/$p/cmdline" | tail -1) == quanta_desktop_model_only ]]; then
+        if [[ "$1" == stop ]]; then kill -INT "$p"; else echo "ROS model process $p"; fi
+    else echo "No running model process"; exit 1; fi' probe "$1"
+    ;;
+*) exit 2;;
+esac

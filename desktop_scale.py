@@ -1,0 +1,81 @@
+"""Read-only scale estimate. Two decimal places assumed for this specific layout."""
+
+import json
+import re
+import subprocess
+from decimal import Decimal
+
+import numpy as np
+
+from settings import profile
+from workcell import ROOT
+
+DIGITS = dict(
+    zip(
+        [
+            "1111110",
+            "0110000",
+            "1101101",
+            "1111001",
+            "0110011",
+            "1011011",
+            "1011111",
+            "1110000",
+            "1111111",
+            "1111011",
+            "0000000",
+            "0000001",
+        ],
+        "0123456789 -",
+        strict=True,
+    )
+)
+
+
+def decode(samples):
+    x = np.asarray(samples)
+    if x.shape != (24, 6, 7) or not np.isfinite(x).all() or x.min() < 0 or x.max() > 9:
+        raise ValueError("Invalid scale samples")
+    readings = []
+    for window in np.split(x, 3):
+        peak = window.max(axis=0)
+        if ((peak > 1) & (peak < 4)).any():
+            raise ValueError("Ambiguous display segments")
+        digits = "".join(
+            DIGITS.get("".join(str(int(v >= 4)) for v in row), "?") for row in peak
+        ).strip()
+        if not re.fullmatch(r"-?\d{3,6}", digits):
+            raise ValueError("Unreadable scale")
+        readings.append(digits)
+    if len(set(readings)) != 1:
+        raise ValueError("Unstable scale")
+    return Decimal(readings[0]).scaleb(-2)
+
+
+def main():
+    c = profile(name="desktop")
+    if (
+        not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", c["ssh_alias"])
+        or c["containers"]["tools"] != "desktop-debug-1"
+    ):
+        raise ValueError("Unknown installation")
+    result = subprocess.check_output(
+        [
+            "ssh",
+            "-T",
+            "-oBatchMode=yes",
+            "-oStrictHostKeyChecking=yes",
+            c["ssh_alias"],
+            "docker exec -i desktop-debug-1 bash -lc 'source /opt/xr/bot/setup.bash && exec python3 -'",
+        ],
+        input=(ROOT / "robot_sdk/scale_samples.py").read_text(),
+        text=True,
+        timeout=15,
+    )
+    print(
+        f"24 帧分三组一致，估读 {decode(json.loads(result)):.2f} g。按两位小数解释，投料前需核对单位和符号。"
+    )
+
+
+if __name__ == "__main__":
+    main()

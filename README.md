@@ -160,3 +160,7 @@ test -e config/desktop.local.json || printf '%s\n' '{"motion_enabled": true}' > 
 
 - 在仓库根运行 `.venv/bin/python -m unittest` 和 `.venv/bin/python rehearse.py` 做离线开发验证。历史称重演示为 19.42 g，演练只重建 12 段数值轨迹。带 `reference_only` 的计划不可直接回放。
 - 需要录像时在机器人端新建空目录，运行 `~/quanta-codex-control/.venv/bin/python ~/quanta-codex-control/backup.py --profile desktop`。依赖 curl 和三路相机 HTTP 服务。在录像目录创建 `end` 文件结束采集。输出 MJPEG 和时间戳 CSV。
+
+### 桌面实机接入
+
+[桌面工位与实测记录](docs/desktop_workcell.md) 说明桌面专用碰撞模型、空载试动、读秤及三路录像。日常使用沿用上面的通用会话及命令。

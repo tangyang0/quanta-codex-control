@@ -320,7 +320,22 @@ with ExitStack() as e:
                 sdk.message("xr.sdk.GripperPosition", position=float(x)),
             )
 
-        actuate(send, check)
+        if cfg.get("desktop_workcell") and abs(v - g) > 0.31:
+            # Single smooth ramp, then hold the endpoint for feedback.
+            t0 = time.monotonic()
+            while True:
+                check()
+                elapsed = time.monotonic() - t0
+                u = min(1.0, elapsed / 5.0)
+                f = u * u * (3 - 2 * u)
+                if abs(gaps()[j] - (max(g, 0) + (v - max(g, 0)) * f)) > 0.15:
+                    raise RuntimeError("Check jaw tracking")
+                send(f)
+                if elapsed >= 5.45:
+                    break
+                time.sleep(PERIOD)
+        else:
+            actuate(send, check)
         a = gaps()[j]
         log("gap", a)
         if v > g and abs(a - v) > 0.04:
@@ -338,7 +353,11 @@ with ExitStack() as e:
         if max(abs(start - plan["start"])) >= 0.035:
             raise RuntimeError("Arm position differs from planned start")
         q = start[sl]
-        audit = []
+        desktop = cfg.get("desktop_workcell", False)
+        gripper = gaps() if desktop else None
+        initial_grip = gripper.copy() if desktop else None
+        grip_audit = [gripper.tolist()] if desktop else None
+        audit = [start.tolist()] if desktop else []
         parts = []
         seen = set()
         for name, steps in plan["parts"]:
@@ -349,14 +368,35 @@ with ExitStack() as e:
                 q = p[-1]
                 a = np.tile(start, (len(p), 1))
                 a[:, sl] = p
-                for row in [*a[::6], a[-1]]:
+                for row in a if desktop else [*a[::6], a[-1]]:
+                    if desktop:
+                        audit.append(row.tolist())
+                        grip_audit.append(gripper.tolist())
+                        continue
                     k = tuple(row.round(5))
                     if k not in seen:
                         audit.append(row.tolist())
                         seen.add(k)
                 steps = np.c_[np.arange(len(p)) / HZ, a]
+            elif desktop and name != "home":
+                pose = start.copy()
+                pose[sl] = q
+                for sample in np.linspace(
+                    gripper[j],
+                    steps,
+                    1 + max(1, int(np.ceil(abs(steps - gripper[j]) / 0.003))),
+                )[1:]:
+                    gripper[j] = sample
+                    audit.append(pose.tolist())
+                    grip_audit.append(gripper.tolist())
             parts.append((name, steps))
-        if audit:
+        if desktop:
+            from workcell import audit as audit_path
+
+            audit_path(cfg, start, audit, grip_audit)
+            if max(abs(initial_grip - gaps())) > 0.008:
+                raise RuntimeError("Gripper changed during validation")
+        elif audit:
             subprocess.run(
                 [
                     "docker",

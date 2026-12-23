@@ -76,6 +76,11 @@ def output(cmd,**kwargs):
     raise AssertionError(cmd)
 def check(cmd,**kw):
     assert 'check' in cmd and json.loads(kw['input'])['positions']
+    data=json.loads(kw['input'])
+    if 'grips' in data:
+        assert data['endpoint'].startswith('/quanta_desktop/workcell_')
+        assert len(data['positions'])==len(data['grips'])
+        record('workcell',data['grips'][-1][1])
     record('MoveIt')
     if os.getenv('COLLISION')=='1':raise RuntimeError('collision')
 subprocess.check_output=output
@@ -97,6 +102,8 @@ class Workflow(unittest.TestCase):
             "planning.py",
             "box.py",
             "check_path.py",
+            "desktop_trial.py",
+            "workcell.py",
         ]:
             shutil.copy(settings.ROOT / f, self.root)
         shutil.copytree(
@@ -225,6 +232,28 @@ class Workflow(unittest.TestCase):
         self.assertEqual(r.stdout.count(" ready "), 2)
         self.assertNotIn(" end load", r.stdout)
         self.assertNotIn("SetJointPositions", calls)
+
+    def use_workcell(self):
+        config = self.root / "config"
+        (config / "desktop.local.json").write_text(
+            json.dumps(dict(motion_enabled=True, desktop_workcell=True))
+        )
+        (config / "workcell.local.json").write_text("{}")
+
+    def test_desktop_standard_grip(self):
+        self.use_workcell()
+        r, calls = self.invoke("--grip", "right", "0.2")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("workcell 0.2", calls)
+        self.assertIn("SetPosition right", calls)
+        self.assertNotIn("SDK getter", calls)
+
+    def test_desktop_open_collision(self):
+        self.use_workcell()
+        r, calls = self.invoke("--full-open", COLLISION="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("workcell 1.526", calls)
+        self.assertNotIn("SetPosition", calls)
 
     def test_rejected_path(self):
         r, calls = self.invoke("--jog-deg", "right", "1", "2", COLLISION="1")

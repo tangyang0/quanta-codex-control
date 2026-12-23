@@ -22,12 +22,26 @@ def vector(q, n):
     return a
 
 
+def full_open_trial(plan, c):
+    """Only the measured desktop right-hand opening uses the G1 mechanical limit."""
+    return (
+        plan.get("profile") == "desktop"
+        and plan.get("arm") == 1
+        and plan.get("name") == "inspect_right_full_open"
+        and plan.get("parts") == [["open", 1.526]]
+        and (c is None or c.get("desktop_workcell") is True)
+    )
+
+
 def validate(plan, c=None):
     if c is not None and plan.get("profile") != c["profile"]:
         raise ValueError("Plan profile mismatch")
     if type(plan["arm"]) != int or plan["arm"] not in (0, 1) or not plan["parts"]:
         raise ValueError("Invalid arm or empty plan")
     vector(plan["start"], 12)
+    grip_limit = min(0.31, c["motion"]["grip_max"]) if c else 0.31
+    if full_open_trial(plan, c):
+        grip_limit = 1.526
     for i, (name, steps) in enumerate(plan["parts"]):
         if name == "home":
             if c and c["motion"]["mode9"] is not True:
@@ -41,9 +55,7 @@ def validate(plan, c=None):
                 if type(v) not in (int, float) or not 0 < v <= FREE_AIR_MPS:
                     raise ValueError("Invalid speed")
                 vector(q, 6)
-        elif type(steps) not in (int, float) or not 0 <= steps <= (
-            min(0.31, c["motion"]["grip_max"]) if c else 0.31
-        ):
+        elif type(steps) not in (int, float) or not 0 <= steps <= grip_limit:
             raise ValueError("Unknown action or gripper target")
 
 

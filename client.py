@@ -83,7 +83,11 @@ def main():
         help="Set one gripper using ROS position feedback and SDK SetPosition",
     )
     job.add_argument("--plan", type=Path, help="Send one JSON file and exit")
+    for action in ("first-lift", "first-grip", "trial-close", "full-open"):
+        job.add_argument("--" + action, dest="trial", action="store_const", const=action)
     args = cli.parse_args()
+    if args.trial and args.profile != "desktop":
+        cli.error("Use --profile desktop for desktop trials")
     c = profile(name=args.profile)
     if args.local:
         cmd = [sys.executable, "-u", str(ROOT / "server.py"), "--live", args.profile]
@@ -104,7 +108,7 @@ def main():
             "cd ~/quanta-codex-control && OPENBLAS_NUM_THREADS=1 exec .venv/bin/python -u server.py --live "
             + args.profile,
         ]
-    one_shot = bool(args.plan or args.jog_deg or args.grip)
+    one_shot = bool(args.trial or args.plan or args.jog_deg or args.grip)
     sent = completed = False
     with subprocess.Popen(
         cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
@@ -121,7 +125,12 @@ def main():
             if one_shot and sent:
                 print("exit", file=p.stdin, flush=True)
                 break
-            if args.grip:
+            if args.trial:
+                from desktop_trial import trial_plan
+
+                start, _ = parse_ready(line.strip())
+                data = trial_plan(c, start, args.trial)
+            elif args.grip:
                 side, target = args.grip
                 start, _ = parse_ready(line.strip())
                 data = grip(c, start, side, float(target))
