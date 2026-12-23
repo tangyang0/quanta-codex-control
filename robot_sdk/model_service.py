@@ -193,12 +193,14 @@ class Model:
         if self.feedback is not None:
             live = dict(zip(self.feedback.name, self.feedback.position))
             for key in ("left_arm_gripper", "right_arm_gripper"):
-                jitter = (
-                    key == "right_arm_gripper"
-                    and abs(q[key]) <= 0.0002
-                    and abs(live.get(key, math.inf)) <= 0.0002
-                )
-                if -0.002 <= q[key] < 0 and (live.get(key) == q[key] or jitter):
+                # One encoder step (0.00038147 rad) can separate two
+                # consecutive measurements of the same closed jaws.
+                observed = live.get(key, math.inf)
+                if (
+                    -0.002 <= q[key] < 0
+                    and -0.002 <= observed <= 0.0002
+                    and abs(q[key] - observed) <= 0.000382
+                ):
                     q[key] = 0.0
         if any(
             not math.isfinite(q[n]) or not lo <= q[n] <= hi

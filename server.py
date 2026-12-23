@@ -61,10 +61,11 @@ from settings import (
     MODELS,
 )
 
+standby = sys.argv[1:] == ["--standby", "desktop"]
 if (
     __name__ != "__main__"
     or len(sys.argv) != 3
-    or sys.argv[1] != "--live"
+    or (sys.argv[1] != "--live" and not standby)
     or sys.argv[2] not in MODELS
 ):
     raise SystemExit("Live server requires --live and a verified robot-local profile")
@@ -114,7 +115,15 @@ def status(s):
 
 with ExitStack() as e:
     lock = e.enter_context((Path.home() / ".dreamlabs/arms.lock").open("a+"))
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if not standby:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    checks = None
+    if standby:
+        from desktop_checks import Checks
+        if not cfg.get("desktop_workcell"):
+            raise RuntimeError("Desktop workcell missing")
+        checks = Checks(cfg)
+        e.callback(checks.close)
     sdk = SDK()
     e.callback(sdk.close)
     verify_model(sdk, cfg)
@@ -140,6 +149,14 @@ with ExitStack() as e:
             log("WARNING", "gripper telemetry:", exc)
             return None
 
+    if standby:
+        checks.controllers()
+        print("STANDBY", flush=True)
+        if not select.select([sys.stdin], [], [], 300)[0] or sys.stdin.readline() != "activate\n":
+            raise SystemExit(0)
+        if stopping.is_set() or profile(live=True) != cfg:
+            raise RuntimeError("Configuration changed")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     safe()
     d = status(sdk)
     warn_gripper_status(d)
@@ -175,6 +192,8 @@ with ExitStack() as e:
         )
 
     def active_controllers():
+        if checks:
+            return checks.controllers()
         cmd = [
             "docker",
             "exec",
@@ -191,13 +210,8 @@ with ExitStack() as e:
             if (fields := line.split()) and fields[-1] == "active"
         }
 
-    def prepare_joint_control():
-        motion_mode = (
-            "RobotControl",
-            "SetManipulatorControlMode",
-            "xr.sdk.ManipulatorControlModeParam",
-        )
-        required = {
+    def required_controllers():
+        return {
             cfg["controllers"][key]
             for key in (
                 "left_arm_joint",
@@ -207,6 +221,14 @@ with ExitStack() as e:
                 "safety",
             )
         }
+
+    def prepare_joint_control():
+        motion_mode = (
+            "RobotControl",
+            "SetManipulatorControlMode",
+            "xr.sdk.ManipulatorControlModeParam",
+        )
+        required = required_controllers()
         if len(required) != 5 or not all(required):
             raise ValueError("Invalid controller mapping")
         mode("System", "SetWorkMode", "xr.sdk.RobotModeParam", 3)
@@ -383,7 +405,7 @@ with ExitStack() as e:
         if desktop:
             from workcell import audit as audit_path
 
-            audit_path(cfg, start, audit, grip_audit)
+            (checks.audit if checks else audit_path)(cfg, start, audit, grip_audit)
             if max(abs(initial_grip - gaps())) > 0.008:
                 raise RuntimeError("Gripper changed during validation")
         elif audit:
@@ -411,9 +433,13 @@ with ExitStack() as e:
                 check=True,
                 timeout=50,
             )
+        final_status = status(sdk)
         if (
-            max(abs(start - safe())) > 0.008
-            or status(sdk)["safety"]["emergency_stop_active"]
+            stopping.is_set()
+            or max(abs(start - safe())) > 0.008
+            or final_status["safety"]["emergency_stop_active"] is not False
+            or (standby and (final_status["execution"]["operation_mode"] != "sdk"
+                             or final_status["safety"]["fault_alerts"]))
         ):
             raise RuntimeError(
                 "Arm moved during path validation or emergency stop active"
@@ -474,6 +500,15 @@ with ExitStack() as e:
         line = sys.stdin.readline()
         if not line or line.strip() == "exit":
             break
+        if standby and line.strip() == "refresh":
+            sess.check()
+            # Refresh only issues a fresh token. execute() checks the
+            # emergency stop after the complete path audit on every command.
+            if profile(live=True)!=cfg:
+                raise RuntimeError("Configuration changed")
+            if not required_controllers() <= active_controllers():
+                raise RuntimeError("Controllers inactive")
+            continue
         plan = json.loads(line)
         if (
             stopping.is_set()
