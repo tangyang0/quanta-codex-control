@@ -248,6 +248,14 @@ class Workflow(unittest.TestCase):
         self.assertIn("SetPosition right", calls)
         self.assertNotIn("SDK getter", calls)
 
+    def test_desktop_open_uses_live_start(self):
+        self.use_workcell()
+        r, calls = self.invoke("--full-open")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn(" end inspect_right_full_open", r.stdout)
+        self.assertIn("SetPosition right 1.526", calls)
+        self.assertNotIn("SetJointPositions", calls)
+
     def test_desktop_open_collision(self):
         self.use_workcell()
         r, calls = self.invoke("--full-open", COLLISION="1")

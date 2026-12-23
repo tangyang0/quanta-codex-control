@@ -39,9 +39,6 @@ def validate(plan, c=None):
     if type(plan["arm"]) != int or plan["arm"] not in (0, 1) or not plan["parts"]:
         raise ValueError("Invalid arm or empty plan")
     vector(plan["start"], 12)
-    grip_limit = min(0.31, c["motion"]["grip_max"]) if c else 0.31
-    if full_open_trial(plan, c):
-        grip_limit = 1.526
     for i, (name, steps) in enumerate(plan["parts"]):
         if name == "home":
             if c and c["motion"]["mode9"] is not True:
@@ -55,8 +52,12 @@ def validate(plan, c=None):
                 if type(v) not in (int, float) or not 0 < v <= FREE_AIR_MPS:
                     raise ValueError("Invalid speed")
                 vector(q, 6)
-        elif type(steps) not in (int, float) or not 0 <= steps <= grip_limit:
-            raise ValueError("Unknown action or gripper target")
+        else:
+            limit = 0.31 if c is None else min(0.31, c["motion"]["grip_max"])
+            if full_open_trial(plan, c):
+                limit = 1.526
+            if type(steps) not in (int, float) or not 0 <= steps <= limit:
+                raise ValueError("Unknown action or gripper target")
 
 
 def ticks(dt):

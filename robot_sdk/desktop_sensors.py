@@ -219,17 +219,21 @@ def main():
     tcp = yaml.safe_load((calibration / "gripper_tcp.yaml").read_text())
     if not request["serial"] or tcp["robot_sn"] != request["serial"]:
         raise RuntimeError("TCP calibration serial mismatch")
-    external = yaml.safe_load(
-        (calibration / tcp["robot_sn"] / "external_params.yaml").read_text()
-    )
-    head = external["topic list"]["head_front_RGBD_camera"]
+    # Camera calibration is optional for joint diagnostics.
+    try:
+        external = yaml.safe_load(
+            (calibration / tcp["robot_sn"] / "external_params.yaml").read_text()
+        )
+        head_flag = external["topic list"]["head_front_RGBD_camera"]["calibration_flag"]
+    except (OSError, KeyError, TypeError, yaml.YAMLError):
+        head_flag = None
     result = model_feedback(xml, joints, request["mounts"])
     result.update(
         **health,
         frames=frames,
         service=service,
         controllers=controllers,
-        head_flag=head["calibration_flag"],
+        head_flag=head_flag,
         tool_xyz=[tcp["tcp_offset"][axis] for axis in "xyz"],
     )
     print(json.dumps(result, allow_nan=False))

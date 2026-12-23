@@ -74,6 +74,20 @@ class TestOffline(unittest.TestCase):
         self.assertEqual(trace[-1], 1.0)
         self.assertEqual(trace, sorted(trace))
 
+    def test_travel_timing(self):
+        for travel in (0.08, 0.31, -0.62, 1.526):
+            trace = []
+            now = [0.0]
+
+            def sleep(dt):
+                now[0] += dt
+
+            actuate(trace.append, lambda: None, travel=travel,
+                    clock=lambda: now[0], sleep=sleep)
+            self.assertAlmostEqual(now[0], 0.1 + 0.4 * max(1, abs(travel) / 0.31))
+            self.assertEqual(trace, sorted(trace))
+            self.assertEqual(trace[-1], 1.0)
+
     def test_protocol(self):
         from client import encode
 

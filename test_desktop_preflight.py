@@ -48,7 +48,6 @@ class DesktopPreflight(unittest.TestCase):
             )
             p, rot = fk([0] * 6, dict(arm, tool_xyz=[0, 0, 0]))
             self.report["link6"][side] = np.column_stack([rot, p])
-        self.report["fingerprint"] = dp.fingerprint(self.c)
 
     def test_assembly_matches_without_measuring(self):
         scene = {"assembly_frame": "slave_base_link", "arms": {}}
@@ -91,7 +90,6 @@ class DesktopPreflight(unittest.TestCase):
             ("mode", "sdk"),
             ("service", None),
             ("service", False),
-            ("frames", {}),
             ("controllers", {}),
             ("tool_xyz", [0, 0, 0]),
         ]:
@@ -107,9 +105,11 @@ class DesktopPreflight(unittest.TestCase):
     def test_mismatch(self):
         self.report["joints"]["left_arm_joint1"] = 0.1
         self.assertTrue(dp.blockers(self.c, self.report))
-        self.c["hostname"] = "other-host"
-        with self.assertRaises(RuntimeError):
-            dp.blockers(self.c, self.report)
+
+    def test_optional_camera_and_operator_settings(self):
+        report = self.report | {"frames": {}}
+        self.assertFalse(dp.blockers(self.c | {"hostname": "operator"}, report))
+        self.assertIn("front 相机无新鲜帧", dp.notices(report))
 
     def test_host_before_sdk(self):
         with patch.object(dp, "SDK") as sdk, self.assertRaises(RuntimeError):

@@ -38,6 +38,11 @@ class TrialTest(unittest.TestCase):
         from client import grip
         validate(grip(self.c, self.q, "left", 0.2), self.c)
 
+    def test_joint_plan_independent_of_gripper_settings(self):
+        from client import jog
+        self.c["motion"].pop("grip_max")
+        validate(jog(self.c, self.q, "right", 1, 1.0), self.c)
+
     def test_once_from_ready(self):
         plan, curve = lift_plan(self.c, self.q)
         self.assertGreater(len(curve), 190)

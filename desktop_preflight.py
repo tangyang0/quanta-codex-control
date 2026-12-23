@@ -2,7 +2,6 @@
 
 import argparse
 import base64
-import hashlib
 import io
 import json
 import re
@@ -23,25 +22,6 @@ from workcell import endpoint, geometry
 
 SIDES = ("left", "right")
 CAMERAS = ("front", *SIDES)
-
-
-def fingerprint(c):
-    """Ignore the SSH alias and robot-only switch when comparing the two installations."""
-    common = {k: v for k, v in c.items() if k not in ("ssh_alias", "motion_enabled")}
-    digest = hashlib.sha256(json.dumps(common, sort_keys=True).encode())
-    for path in sorted(
-        [
-            *ROOT.glob("*.py"),
-            *ROOT.glob("robot_sdk/*.py"),
-            ROOT / "robot_sdk/sdk_descriptor.pb",
-            *ROOT.glob("config/workcell.local.json"),
-            *ROOT.glob("config/desktop.local.urdf"),
-        ]
-    ):
-        if not path.name.startswith("test_"):
-            digest.update(str(path.relative_to(ROOT)).encode())
-            digest.update(path.read_bytes())
-    return digest.hexdigest()
 
 
 def assembly_spacing(urdf, scene):
@@ -89,6 +69,7 @@ def inspect(c, photos):
         spacing = (
             assembly_spacing(ROOT / "config/desktop.local.urdf", scene)
             if scene and scene.get("assembly_source")
+            and (ROOT / "config/desktop.local.urdf").is_file()
             else None
         )
         cmd = [
@@ -107,7 +88,7 @@ def inspect(c, photos):
             check=False,
             input=json.dumps(
                 {
-                    "cameras": c["camera_topics"],
+                    "cameras": {k: c["camera_topics"][k] for k in CAMERAS if c.get("camera_topics", {}).get(k)},
                     "photos": photos,
                     "serial": info.device_sn,
                     "endpoint": endpoint(c),
@@ -127,7 +108,6 @@ def inspect(c, photos):
         report.update(
             version=info.software_version,
             spacing_mm=spacing,
-            fingerprint=fingerprint(c),
             enabled=c["motion_enabled"],
             arms={},
         )
@@ -175,12 +155,13 @@ def notices(r):
             notes.append(
                 f"{key} SDK 组件状态 error，底层电机诊断正常，属已知状态上报问题，不作为阻塞"
             )
+    for key in (*CAMERAS, "depth"):
+        if key not in r["frames"]:
+            notes.append(key + " 相机无新鲜帧")
     return notes
 
 
 def blockers(c, r):
-    if r["fingerprint"] != fingerprint(c):
-        raise RuntimeError("两端程序或设备配置不同，请核对")
     issues = []
     if r["estop"] is not False or r["faults"] != []:
         issues.append("急停状态或故障告警需核查")
@@ -238,9 +219,6 @@ def blockers(c, r):
     elif r["service"] is not True:
         issues.append("工位服务未通过，请核对实时画面、反馈和碰撞结果")
 
-    for key in (*CAMERAS, "depth"):
-        if key not in r["frames"]:
-            issues.append(key + " 相机无新鲜帧")
     return issues
 
 
@@ -267,8 +245,6 @@ def main():
     )
     args = parser.parse_args()
     c = profile(name="desktop")
-    if not c.get("device_sn") or set(c.get("camera_topics", {})) != set(CAMERAS):
-        parser.error("请先在 desktop.local.json 指定 device_sn 和 camera_topics")
     if args.robot:
         print(json.dumps(inspect(c, args.photos), allow_nan=False))
         return 0

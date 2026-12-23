@@ -312,30 +312,20 @@ with ExitStack() as e:
             if stopping.is_set():
                 raise RuntimeError("stop")
 
+        origin = max(g, 0)
+        travel = v - origin
+
         def send(f):
-            x = max(g, 0) + (v - max(g, 0)) * f
+            x = origin + travel * f
+            if cfg.get("desktop_workcell") and abs(travel) > 0.31 and abs(gaps()[j] - x) > 0.15:
+                raise RuntimeError("Check jaw tracking")
             sdk.execute(
                 side + "GripperController",
                 "SetPosition",
                 sdk.message("xr.sdk.GripperPosition", position=float(x)),
             )
 
-        if cfg.get("desktop_workcell") and abs(v - g) > 0.31:
-            # Single smooth ramp, then hold the endpoint for feedback.
-            t0 = time.monotonic()
-            while True:
-                check()
-                elapsed = time.monotonic() - t0
-                u = min(1.0, elapsed / 5.0)
-                f = u * u * (3 - 2 * u)
-                if abs(gaps()[j] - (max(g, 0) + (v - max(g, 0)) * f)) > 0.15:
-                    raise RuntimeError("Check jaw tracking")
-                send(f)
-                if elapsed >= 5.45:
-                    break
-                time.sleep(PERIOD)
-        else:
-            actuate(send, check)
+        actuate(send, check, travel=travel)
         a = gaps()[j]
         log("gap", a)
         if v > g and abs(a - v) > 0.04:
