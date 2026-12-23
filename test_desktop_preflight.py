@@ -113,7 +113,7 @@ class DesktopPreflight(unittest.TestCase):
 
     def test_host_before_sdk(self):
         with patch.object(dp, "SDK") as sdk, self.assertRaises(RuntimeError):
-            dp.inspect(self.c, False)
+            dp.inspect(self.c | {"hostname": "not-this-machine"}, False)
         sdk.assert_not_called()
 
     def test_nonfinite_feedback(self):

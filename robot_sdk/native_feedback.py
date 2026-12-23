@@ -80,7 +80,7 @@ class Feedback:
 
 
 class JointStream:
-    def __init__(self, sdk, topic):
+    def __init__(self, sdk, topic, *, wait_initial=True):
         global _worker
         self.topic = topic
         self.closed = False
@@ -90,7 +90,8 @@ class JointStream:
             self.worker = _worker
             self.worker.references += 1
         try:
-            self.worker.read(topic, wait=8)
+            if wait_initial:
+                self.worker.read(topic, wait=8)
         except Exception:
             self.close()
             raise

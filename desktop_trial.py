@@ -41,7 +41,7 @@ def lift_plan(c, start):
 
 def rehearse():
     c = profile(name="desktop")
-    if socket.gethostname() != c["hostname"]:
+    if c.get("hostname") and socket.gethostname() != c["hostname"]:
         raise RuntimeError("Run on selected robot via SSH")
     geometry(c)
     with closing(SDK()) as sdk:

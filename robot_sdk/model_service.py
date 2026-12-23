@@ -11,23 +11,44 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import numpy as np
-import rclpy
-from ament_index_python.packages import get_package_share_directory
-from geometry_msgs.msg import Pose
-from moveit.core.planning_scene import PlanningScene
-from moveit.core.robot_model import RobotModel
-from moveit.core.robot_state import RobotState
-from moveit_msgs.msg import CollisionObject
-from moveit_msgs.srv import GetStateValidity
-from rclpy.executors import ExternalShutdownException
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
-from sensor_msgs.msg import JointState
-from shape_msgs.msg import SolidPrimitive
-from std_msgs.msg import String
+
+
+def distinct_boxes(boxes):
+    """Keep the same occupied volume, omitting solids already inside another."""
+    kept = {}
+    for name, (center, size) in boxes.items():
+        half = np.asarray(size) / 2
+        low, high = center - half, center + half
+        for other, (pos, dims) in boxes.items():
+            if name == other:
+                continue
+            radius = np.asarray(dims) / 2
+            lo, hi = pos - radius, pos + radius
+            if np.all(lo <= low) and np.all(hi >= high):
+                if np.any(lo < low) or np.any(hi > high) or other in kept:
+                    break
+        else:
+            kept[name] = boxes[name]
+    return kept
+
+
+def finger_clear(vertices, rotation, translation, pos, size, margin):
+    """World bounds of all actual vertices enclose the full triangle mesh."""
+    world = vertices @ rotation.T + translation
+    lo, hi = world.min(axis=0), world.max(axis=0)
+    gap = np.maximum(lo - (pos + size / 2), (pos - size / 2) - hi)
+    return np.isfinite(gap).all() and np.any(gap > margin)
 
 
 class Model:
-    def __init__(self, xml, workcell=None):
+    def __init__(self, xml, workcell):
+        from ament_index_python.packages import get_package_share_directory
+        from geometry_msgs.msg import Pose
+        from moveit.core.planning_scene import PlanningScene
+        from moveit.core.robot_model import RobotModel
+        from moveit_msgs.msg import CollisionObject
+        from shape_msgs.msg import SolidPrimitive
+
         root = ET.fromstring(xml)
         if root.get("name") != "desktop_robot":
             raise ValueError("Wrong robot")
@@ -40,10 +61,13 @@ class Model:
             xml = ET.tostring(root, encoding="unicode")
         self.envelopes = {}
         self.finger_boxes = {}
+        self.finger_vertices = {}
         self.feedback = None
-        self.obstacles = np.array(list(workcell["boxes"].values()), float)
-        if not np.isfinite(self.obstacles).all() or np.any(self.obstacles[:, 1] <= 0):
+        raw = np.array(list(workcell["boxes"].values()), float)
+        if not np.isfinite(raw).all() or np.any(raw[:, 1] <= 0):
             raise ValueError("Invalid workcell obstacle")
+        boxes = distinct_boxes(workcell["boxes"])
+        self.obstacles = np.asarray(list(boxes.values()), float)
         # Use a second, conservative envelope from every slave-arm visual STL.
         # Includes the camera and wrist meshes omitted in the factory collision model.
         for link in root.findall("link"):
@@ -79,6 +103,7 @@ class Model:
                     raise ValueError("Invalid STL geometry")
                 if name.endswith(("_gripper_left_link", "_gripper_right_link")):
                     # Partition by centroid, enclose all three vertices of each face.
+                    self.finger_vertices[name] = np.unique(vertices, axis=0).astype(float)
                     faces = triangles["vertices"].astype(float)
                     cells = np.floor(faces.mean(axis=1) / 0.01)
                     keys, ids = np.unique(cells, axis=0, return_inverse=True)
@@ -105,7 +130,7 @@ class Model:
             self.robot = RobotModel(f.name, srdf)
         self.scene = PlanningScene(self.robot)
         if workcell:
-            for name, (pos, size) in workcell["boxes"].items():
+            for name, (pos, size) in boxes.items():
                 box = CollisionObject()
                 box.id = name
                 box.header.frame_id = self.robot.model_frame
@@ -120,7 +145,7 @@ class Model:
                 self.scene.apply_collision_object(box)
             if {
                 o.id for o in self.scene.planning_scene_message.world.collision_objects
-            } != set(workcell["boxes"]):
+            } != set(boxes):
                 raise RuntimeError("Missing scene objects")
 
     def on_joints(self, msg):
@@ -168,11 +193,19 @@ class Model:
             radii = halves @ np.abs(rotation).T
             for pos, size in nearby:
                 separation = np.abs(world - pos) - size / 2 - radii
-                if not np.isfinite(separation).all() or (separation.max(axis=1) <= margin).any():
+                if not np.isfinite(separation).all():
+                    return False
+                # A rotated cell can protrude beyond the mesh. Only reject
+                # if both independent, enclosing bounds fail to prove clearance.
+                if (separation.max(axis=1) <= margin).any() and not finger_clear(
+                    self.finger_vertices[name], rotation, transform[:3, 3], pos, size, margin
+                ):
                     return False
         return True
 
     def workcell(self, req, res):
+        from moveit.core.robot_state import RobotState
+
         res.valid = False
         state = req.robot_state
         js = state.joint_state
@@ -221,6 +254,13 @@ class Model:
 
 
 def main():
+    import rclpy
+    from moveit_msgs.srv import GetStateValidity
+    from rclpy.executors import ExternalShutdownException
+    from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+    from sensor_msgs.msg import JointState
+    from std_msgs.msg import String
+
     path = Path("/tmp/quanta_desktop_model.pid")
     with path.open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

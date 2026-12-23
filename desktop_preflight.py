@@ -58,7 +58,7 @@ def assembly_spacing(urdf, scene):
 
 
 def inspect(c, photos):
-    if socket.gethostname() != c["hostname"]:
+    if c.get("hostname") and socket.gethostname() != c["hostname"]:
         raise RuntimeError("Desktop hostname mismatch")
     with closing(SDK()) as sdk:
         verify_model(sdk, c)

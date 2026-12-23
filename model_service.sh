@@ -2,17 +2,18 @@
 # Robot host only. No motion or controller access.
 set -eu
 cd "$(dirname "$0")"
-container=$(.venv/bin/python - <<'PY'
-import socket
+container=$(.venv/bin/python - "${1:-status}" <<'PY'
+import socket, sys
 from contextlib import closing
 from settings import profile,verify_model
 from robot_sdk.quanta_sdk import SDK
 c=profile(name="desktop")
-if socket.gethostname()!=c["hostname"]: raise SystemExit("Wrong host")
-with closing(SDK()) as sdk:
-    verify_model(sdk,c)
-    if sdk.call("System","GetStaticInfo","xr.sdk.RobotStaticInfo").device_sn!=c["device_sn"]:
-        raise SystemExit("Wrong serial")
+if c.get("hostname") and socket.gethostname()!=c["hostname"]: raise SystemExit("Wrong host")
+if sys.argv[1] == "start":
+    with closing(SDK()) as sdk:
+        verify_model(sdk,c)
+        if sdk.call("System","GetStaticInfo","xr.sdk.RobotStaticInfo").device_sn!=c["device_sn"]:
+            raise SystemExit("Wrong serial")
 print(c["containers"]["tools"])
 PY
 )

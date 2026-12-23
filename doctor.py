@@ -43,8 +43,9 @@ def inspect_robot(c, full=False):
                     if device != "gripper":
                         raise
                     print("WARNING", key, exc)
+    from workcell import endpoint
     for role, services in [
-        ("tools", ["/check_state_validity"]),
+        ("tools", [endpoint(c)]),
         (
             "client",
             [
@@ -71,6 +72,9 @@ def inspect_robot(c, full=False):
                 raise RuntimeError("Not found: " + service)
             print("Found", service)
     if not full:
+        return
+    if c.get("camera_topics"):
+        print("ROS camera topics", c["camera_topics"])
         return
     for k in ("front", "left", "right"):
         try:

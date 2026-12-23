@@ -61,6 +61,8 @@ class Worker:
         self.references=0
     def read(self,topic,wait=0):
         key=topic.split('/')[1]
+        if key == os.getenv('MISSING_STREAM'):
+            raise RuntimeError('missing ' + key)
         if key.endswith('gripper') and os.getenv('LOG_ERROR')=='1' and wait<1:
             raise RuntimeError('optional telemetry error')
         names=[key+'_joint'+str(i+1) for i in range(len(pos[key]))]
@@ -136,6 +138,27 @@ class Workflow(unittest.TestCase):
         )
         calls = self.root / "calls.log"
         return r, calls.read_text() if calls.exists() else ""
+
+    def test_single_grip_does_not_require_opposite_telemetry(self):
+        for profile, model in (("wheeled", "2"), ("desktop", "3")):
+            with self.subTest(profile=profile):
+                (self.root / f"config/{profile}.local.json").write_text('{"motion_enabled":true}')
+                r, calls = self.invoke("--grip", "left", "0.2", profile=profile,
+                                       MODEL=model, MISSING_STREAM="right_gripper")
+                self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                self.assertIn(" end grip", r.stdout)
+                self.assertNotIn("SetPosition right", calls)
+
+    def test_required_gripper_feedback_not_optional(self):
+        r, calls = self.invoke("--grip", "right", "0.2", MISSING_STREAM="right_gripper")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("SetPosition", calls)
+
+    def test_workcell_uses_both_gripper_poses(self):
+        self.use_workcell()
+        r, calls = self.invoke("--grip", "left", "0.2", MISSING_STREAM="right_gripper")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("SetPosition", calls)
 
     def test_first_diagnostic_needs_no_camera_or_homing(self):
         (self.root / "config/desktop.local.json").unlink()

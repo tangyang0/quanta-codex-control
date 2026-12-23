@@ -129,7 +129,9 @@ with ExitStack() as e:
     verify_model(sdk, cfg)
     subs = {}
     for k in ("left_arm", "right_arm", "left_gripper", "right_gripper"):
-        subs[k] = JointStream(sdk, f"/{k}/joint_states")
+        # Arm positions are always needed. Read grippers on demand for
+        # collision geometry, commanded motion, or optional logging.
+        subs[k] = JointStream(sdk, f"/{k}/joint_states", wait_initial=k.endswith("_arm"))
         e.callback(subs[k].close)
 
     def state(k):
@@ -149,12 +151,20 @@ with ExitStack() as e:
             log("WARNING", "gripper telemetry:", exc)
             return None
 
+    def control_config_changed():
+        current = profile(live=True)
+        # Resolve auto-detected container names before comparing. Host, model
+        # and motion enablement are validated by profile(live=True).
+        container(current, "tools")
+        keys = ("profile", "device_sn", "containers", "controllers", "arms",
+                "motion", "desktop_workcell", "hostname")
+        return any(current.get(key) != cfg.get(key) for key in keys)
+
     if standby:
-        checks.controllers()
         print("STANDBY", flush=True)
         if not select.select([sys.stdin], [], [], 300)[0] or sys.stdin.readline() != "activate\n":
             raise SystemExit(0)
-        if stopping.is_set() or profile(live=True) != cfg:
+        if stopping.is_set() or control_config_changed():
             raise RuntimeError("Configuration changed")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     safe()
@@ -326,7 +336,8 @@ with ExitStack() as e:
         print(time.time(), *args, flush=True)
 
     def grip(v):
-        g = gaps()[j]
+        key = side.lower() + "_gripper"
+        g = state(key)[0][0]
         log("grip", side, g, v)
 
         def check():
@@ -339,7 +350,7 @@ with ExitStack() as e:
 
         def send(f):
             x = origin + travel * f
-            if cfg.get("desktop_workcell") and abs(travel) > 0.31 and abs(gaps()[j] - x) > 0.15:
+            if cfg.get("desktop_workcell") and abs(travel) > 0.31 and abs(state(key)[0][0] - x) > 0.15:
                 raise RuntimeError("Check jaw tracking")
             sdk.execute(
                 side + "GripperController",
@@ -348,7 +359,7 @@ with ExitStack() as e:
             )
 
         actuate(send, check, travel=travel)
-        a = gaps()[j]
+        a = state(key)[0][0]
         log("gap", a)
         if v > g and abs(a - v) > 0.04:
             raise RuntimeError("open incomplete")
@@ -504,7 +515,7 @@ with ExitStack() as e:
             sess.check()
             # Refresh only issues a fresh token. execute() checks the
             # emergency stop after the complete path audit on every command.
-            if profile(live=True)!=cfg:
+            if control_config_changed():
                 raise RuntimeError("Configuration changed")
             if not required_controllers() <= active_controllers():
                 raise RuntimeError("Controllers inactive")

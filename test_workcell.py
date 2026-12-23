@@ -14,6 +14,38 @@ from desktop_trial import trial_plan, lift_plan
 from planning import validate
 
 
+class ClearanceTest(unittest.TestCase):
+    def test_remove_only_fully_contained_obstacles(self):
+        from robot_sdk.model_service import distinct_boxes
+
+        table = [[0.38, 0, -0.038], [1.55, 1.6, 0.1]]
+        floor = [[0.44, 0.27, 0.006], [0.255, 0.2, 0.012]]
+        lip = [[0.44, 0.27, 0.0061], [0.255, 0.2, 0.012]]
+        scene = dict(floor=floor, table=table, duplicate=table, lip=lip)
+        self.assertEqual(distinct_boxes(scene), dict(table=table, lip=lip))
+        self.assertEqual(distinct_boxes(dict(floor=floor)), dict(floor=floor))
+
+    def test_rotated_finger_refines_but_preserves_margin(self):
+        from robot_sdk.model_service import Model
+        from box import rot
+        from unittest.mock import Mock
+
+        m = Model.__new__(Model)
+        m.obstacles = np.array([[[0, 0, -0.038], [1, 1, 0.1]]])
+        key = "left_arm_gripper_left_link"
+        half = np.array([0.01, 0.01, 0.01])
+        m.envelopes = {key: (np.zeros(3), half)}
+        m.finger_boxes = {key: (np.zeros((1, 3)), half[None])}
+        m.finger_vertices = {key: np.array([[-.01,0,-.01],[.01,0,.01],[0,.01,0]])}
+        transform = np.eye(4)
+        transform[:3,:3] = rot("y", np.pi/4)
+        state = Mock()
+        state.get_global_link_transform.return_value = transform
+        for height, allowed in ((.028, True), (.026, False), (.010, False)):
+            transform[2,3] = height
+            self.assertEqual(m.clear(state), allowed)
+
+
 class TrialTest(unittest.TestCase):
     def setUp(self):
         self.c = json.loads((Path(__file__).parent / "config/desktop.json").read_text())
