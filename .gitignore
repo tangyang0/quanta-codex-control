@@ -9,3 +9,8 @@ runs/
 *.csv
 *.mp4
 config/*.local.json
+config/*.urdf
+config/*.xacro
+config/*.local.yaml
+config/*.local.yml
+config/local/

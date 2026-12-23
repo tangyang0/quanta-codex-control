@@ -1,0 +1,17 @@
+{
+  "id": "weigh-20261214-batches",
+  "recorded_at": "2026-12-14T15:52:31.318+00:00",
+  "task": "weigh",
+  "profile": "wheeled",
+  "setup": "metals-1214",
+  "outcome": "completed",
+  "lesson": "第二批在六个相邻位置循环抓取，累计读数从 6.32 g 升至 11.02 g。各批平均取量不同，接近目标后缩小批次。第二批的 120 个参考路点保留在 reference.json 的 b2 中。",
+  "facts": {
+    "source": "12 月 14 日原机第二轮，净重按各批读数减初始空盒读数",
+    "empty_reading_g": -0.06,
+    "displayed_g": [6.32, 11.02, 13.49, 15.91, 16.69, 17.75, 18.22],
+    "batches": [[6, 6.38], [6, 11.08], [5, 13.55], [3, 15.97], [2, 16.75], [2, 17.81], [1, 18.28]],
+    "received_g": null,
+    "home_confirmed": true
+  }
+}

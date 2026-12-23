@@ -22,6 +22,24 @@ git pull --ff-only
 
 已有的 `config/*.local.json` 继续生效，不需要重填。旧字段 `geometry_verified` 和 `scene_verified` 已不参与启动判断。更新后直接到[第 4 步](#4-执行任务)。
 
+## 从任务经验开始
+
+已经装好依赖时，在仓库根运行下面两条命令即可了解以往任务。两条命令都离线运行。
+
+```bash
+.venv/bin/python experience.py list weigh
+.venv/bin/python -m examples.weigh
+```
+
+| 你要做什么 | 入口 |
+|---|---|
+| 让新会话继承操作方法，记录本次经验 | [项目 Skill](.agents/skills/quanta-control/SKILL.md) 和 [任务记录](examples/README.md) |
+| 读秤、估算下一批次数、生成取放计划 | [称量示例](examples/weigh/README.md) |
+| 从标定、像素和深度计算坐标，规划夹取和倾倒 | [视觉和操作函数](examples/geometry.md) |
+| 换机器人、对照 URDF、换算安装位置 | [机型和机械参数](config/README.md) |
+
+每次任务结束，Codex 按项目 Skill 把结果记在本机。新会话可查询同一副本的记录。随仓库分发的案例单独整理，原始视频、日志和实机配置不随 Git 传输。没有后台训练进程。直接调用控制脚本时不会自动写入任务结论。
+
 ## 1. 在机器人主机安装
 
 以下命令在**机器人 Linux 主机**上执行。需要 Python 3.11 或 3.12、Git、Docker 执行权限和厂家现有的 SDK、ROS 2 及 MoveIt 服务。已有服务时不要另起一套。无需云端模型密钥。
@@ -119,7 +137,7 @@ test -e config/desktop.local.json || printf '%s\n' '{"motion_enabled": true}' > 
 | `arm` | 0 为左臂，1 为右臂 |
 | `parts` | 按顺序排列的动作。移动为 `[动作名, [[速度 m/s, 六关节目标 rad], ...]]`，夹爪为 `[动作名, 目标开度]` |
 
-**只有涉及工作坐标的动作才需要对应标定。** 关节轨迹用臂自身坐标计算末端移动距离，固定基座平移和旋转不会改变距离。按工作台坐标抓取时，按实际安装填写 `arms.left`、`arms.right` 下的 `base_xyz`（首关节原点，米）、`base_rpy`（XYZ 外旋，弧度）及 `tool_xyz`（工具偏移，米）。`box.fk` 和 `box.solve` 传入所选臂配置。视觉定位另用现场相机标定。桌面版不要套用轮式版的工位和历史轨迹。
+**只有涉及工作坐标的动作才需要对应标定。** 按工作台坐标抓取时，在规划端填写对应侧的 `base_xyz`（运动学参考点，米）、`base_rpy`（XYZ 外旋，弧度）及 `tool_xyz`（工具偏移，米）。本仓库 EX001 模型的参考点位于安装座局部 Z 轴上方 115.5 mm，见[换算说明](config/README.md)。给 `box.fk` 和 `box.solve` 传入所选臂配置，两端自定义工具偏移保持一致。视觉定位另用现场相机标定。桌面版不要套用轮式版的工位和历史轨迹。
 
 **只有用到回零才需要回零服务。** 轮式版沿用厂家 Mode 9，先撤到近零位，再在计划末尾使用 `["home", 0]`，以 `home_confirmed` 为准。桌面版默认关闭，核实厂家支持后在机器人端设置 `"motion": {"mode9": true}`。仅在回零容器无法自动匹配时才需要填写 `containers.client`。
 

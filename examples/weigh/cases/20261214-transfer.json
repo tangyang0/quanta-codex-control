@@ -1,0 +1,16 @@
+{
+  "id": "weigh-20261214-transfer",
+  "recorded_at": "2026-12-14T15:15:21.970+00:00",
+  "task": "weigh",
+  "profile": "wheeled",
+  "setup": "metals-1214-trial",
+  "outcome": "partial",
+  "lesson": "单侧试提时盒子偏转。复试后右侧盒外可见两粒疑似撒出的物料。优先观察自由边的位置和试提后的姿态，降低落差，避免夹持边挡住出料。夹爪开度本身不足以证明夹稳。",
+  "facts": {
+    "source": "12 月 14 日原机首次试提与再次转移",
+    "before_transfer_g": 19.0,
+    "returned_scale_g": -0.06,
+    "received_g": null,
+    "spill": "右盒右侧有两颗疑似金属粒，未核实来源与重量"
+  }
+}

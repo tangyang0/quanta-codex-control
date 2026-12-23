@@ -1,0 +1,19 @@
+{
+  "source": "EX001 six-axis chain from archived Quanta X1 Pro URDF. Verify the chain on other models.",
+  "frame": "arm_base_link to arm_link6. Parent-frame origins in metres. All joint origin rpy are zero.",
+  "axes": [[0,0,1], [0,1,0], [0,1,0], [0,1,0], [0,0,1], [1,0,0]],
+  "origins_m": [
+    [0,0,0.0613],
+    [0.025,0,0.0542],
+    [-0.260,0,0],
+    [0.2315,0,0.075],
+    [0.0825,0,0.085],
+    [0.0395,0,-0.0945]
+  ],
+  "reference_urdf": {
+    "lower_rad": [-2.7925,0,-2.7925,-1.5708,-1.5708,-1.9199],
+    "upper_rad": [2.7925,3.6652,0,1.5708,1.5708,1.9199],
+    "velocity_rad_s": [4.188,4.188,4.188,6.77,6.77,6.77]
+  },
+  "nominal_tool_in_link6_m": [0.217,0,-0.010]
+}

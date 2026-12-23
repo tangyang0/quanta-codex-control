@@ -1,0 +1,20 @@
+{
+  "id": "weigh-20261215-1942",
+  "recorded_at": "2026-12-14T16:33:08.319+00:00",
+  "task": "weigh",
+  "profile": "wheeled",
+  "setup": "metals-1215",
+  "outcome": "completed",
+  "lesson": "夹爪撤离后连续核对读数。右爪夹右沿试提，自由的左沿出料。倾倒前核对目标盒中心和边缘余量。旧工位的方向和坐标仅供参考。",
+  "facts": {
+    "source": "12 月 15 日原机实测，所列批次为实际执行记录",
+    "batches": [[16, 16.76], [2, 19.42]],
+    "stable_before_pour_g": [19.42, 19.42, 19.42],
+    "right_gap_ros": {"close": 0.07916, "test_lift": 0.03681, "cross": 0.01202},
+    "returned_scale_g": 0.0,
+    "received_g": null,
+    "spill": "右盒外未见明显新增颗粒。秤左侧早已有一处来源不明的亮点。",
+    "elapsed_s": 259.32,
+    "home_confirmed": true
+  }
+}
