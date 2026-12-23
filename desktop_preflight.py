@@ -156,7 +156,7 @@ def inspect(c, photos, verbose=False):
             version=info.software_version,
             spacing_mm=spacing,
             requested_views=views,
-            enabled=c["motion_enabled"],
+            enabled=c.get("motion_enabled", True),
             arms={},
         )
         for side in SIDES:

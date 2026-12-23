@@ -16,7 +16,7 @@ def template(name):
 class Profiles(unittest.TestCase):
     def test_shared_limits(self):
         w, d = template("wheeled"), template("desktop")
-        for key in ("tcp_mps", "joint_rad_s", "joint_rad_s2", "grip_max"):
+        for key in ("tcp_mps", "joint_rad_s", "joint_rad_s2", "mode9"):
             self.assertEqual(w["motion"][key], d["motion"][key])
         for side in ("left", "right"):
             for key in ("lower", "upper"):
@@ -36,8 +36,11 @@ class Profiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(plan, template("wheeled"))
         plan["parts"] = [["home", 0]]
+        c = template("desktop")
+        validate(plan, c)
+        c["motion"]["mode9"] = False
         with self.assertRaises(ValueError):
-            validate(plan, template("desktop"))
+            validate(plan, c)
 
     def test_pose(self):
         q = np.array([0.0, 1.0, -1.0, 0.0, 0.0, 0.0])

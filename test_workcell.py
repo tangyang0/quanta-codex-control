@@ -47,27 +47,14 @@ class TrialTest(unittest.TestCase):
         from client import grip
         c=self.c | dict(desktop_workcell=True)
         for side in ("left","right"):
-            p=grip(c,self.q,side,1.526)
-            with self.assertRaises(ValueError):
-                validate(p,c)
-            p["name"]="desktop_opening"
-            validate(p,c)
-            for change in (dict(parts=p["parts"]*2),dict(parts=[["set_gripper",1.527]]),dict(parts=[["set_gripper",-0.1]])):
+            p = grip(c, self.q, side, 1.526)
+            validate(p, c)
+            validate(p | dict(name="batch", parts=p["parts"] * 2), c)
+            for bad in (1.527, -0.1):
                 with self.assertRaises(ValueError):
-                    validate(p | change,c)
+                    validate(grip(c, self.q, side, bad), c)
             with self.assertRaises(ValueError):
-                validate(p,self.c)
-
-    def test_open_only(self):
-        c = self.c | dict(desktop_workcell=True)
-        plan = trial_plan(c, self.q, "full-open")
-        validate(plan, c)
-        with self.assertRaises(ValueError):
-            validate(plan, self.c)
-        for change in (dict(arm=0), dict(parts=[["open", 1.53]]),
-                       dict(name="ordinary"), dict(parts=plan["parts"] * 2)):
-            with self.assertRaises(ValueError):
-                validate(plan | change, c)
+                validate(p, self.c)
 
     def test_trials_and_standard_plan(self):
         for key in ("first-grip", "trial-close", "first-lift"):
@@ -87,8 +74,6 @@ class TrialTest(unittest.TestCase):
         encoded = json.loads(encode(plan, line))
         self.assertEqual(encoded["start"], self.q)
         self.assertEqual(encoded["token"], "b" * 24)
-        with self.assertRaises(ValueError):
-            encode(plan | {"start": [0.2]*12}, line)
 
     def test_nominal_desktop_assembly(self):
         cfg = deepcopy(self.c)

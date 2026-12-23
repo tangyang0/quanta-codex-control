@@ -22,26 +22,6 @@ def vector(q, n):
     return a
 
 
-def full_open_trial(plan, c):
-    """Only the measured desktop right-hand opening uses the G1 mechanical limit."""
-    return (
-        plan.get("profile") == "desktop"
-        and plan.get("arm") == 1
-        and plan.get("name") == "inspect_right_full_open"
-        and plan.get("parts") == [["open", 1.526]]
-        and (c is None or c.get("desktop_workcell") is True)
-    )
-
-
-def desktop_opening(plan, c):
-    """One desktop G1 setpoint; ordinary task plans retain their grip_max."""
-    return (plan.get("profile") == "desktop"
-            and plan.get("name") == "desktop_opening"
-            and len(plan["parts"]) == 1
-            and plan["parts"][0][0] == "set_gripper"
-            and (c is None or c.get("desktop_workcell") is True))
-
-
 def validate(plan, c=None):
     if c is not None and plan.get("profile") != c["profile"]:
         raise ValueError("Plan profile mismatch")
@@ -51,7 +31,7 @@ def validate(plan, c=None):
     for i, (name, steps) in enumerate(plan["parts"]):
         if name == "home":
             if c and c["motion"]["mode9"] is not True:
-                raise ValueError("Mode 9 not verified")
+                raise ValueError("Mode 9 disabled in local configuration")
             if i != len(plan["parts"]) - 1 or steps != 0:
                 raise ValueError("Homing must be final")
         elif isinstance(steps, list):
@@ -62,53 +42,18 @@ def validate(plan, c=None):
                     raise ValueError("Invalid speed")
                 vector(q, 6)
         else:
-            limit = 0.31 if c is None else min(0.31, c["motion"]["grip_max"])
-            if full_open_trial(plan, c) or desktop_opening(plan, c):
-                limit = 1.526
+            desktop = plan.get("profile") == "desktop" and (
+                c is None or c.get("desktop_workcell")
+            )
+            limit = 1.526 if desktop else 0.31
+            if c is not None:
+                limit = min(limit, c["motion"]["grip_max"])
             if type(steps) not in (int, float) or not 0 <= steps <= limit:
                 raise ValueError("Unknown action or gripper target")
 
 
 def ticks(dt):
     return int(np.ceil(dt * HZ - 1e-9))
-
-
-def vertical_delta(start, end, arm):
-    return float(fk(end, arm)[0][2] - fk(start, arm)[0][2])
-
-
-def trim_path(measured, steps, arm, motion, held=None):
-    """Vertical fine move: separate the measured start from the held setpoint.
-
-    Return (commands, additional positions for collision checking). The latter
-    connect feedback to the existing setpoint and must never be sent to the SDK.
-    Never extrapolate past the requested target to make up a tracking error.
-    """
-    speed, goal = steps[0][0], steps[-1][1]
-    direction = np.sign(vertical_delta(measured, goal, arm))
-    origin = measured if held is None else held
-    bridge = ()
-    if held is not None:
-        if np.max(np.abs(held - measured)) > 0.018:
-            raise ValueError("Previous setpoint no longer matches arm feedback")
-        bridge = path(measured, [[speed, held]], arm, motion)
-    commands = path(origin, steps, arm, motion)
-    heights = np.array([fk(row, arm)[0][2] for row in commands])
-    if (heights[-1] - heights[0]) * direction <= 0 or np.any(
-        np.diff(heights) * direction < -1e-9
-    ):
-        raise ValueError("Vertical trim would reverse the commanded direction")
-    return commands, bridge
-
-
-def trim_progress(start, goal, observed, arm):
-    """Signed motion and final error in metres, with no position correction."""
-    z0, z1, z = (fk(q, arm)[0][2] for q in (start, goal, observed))
-    requested = z1 - z0
-    actual = z - z0
-    # A joint-space tolerance may exceed the entire requested fine move.
-    ok = requested * actual > 0 and abs(z - z1) <= abs(requested) / 2
-    return float(requested), float(actual), bool(ok)
 
 
 def path(q, steps, bounds, motion=None):

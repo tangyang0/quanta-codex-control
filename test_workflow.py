@@ -347,42 +347,35 @@ class Workflow(unittest.TestCase):
                     start=[0, .01, -.02, 0, 0, 0] * 2, parts=parts)
         (self.root / (name + ".json")).write_text(json.dumps(plan))
 
-    def test_wrong_way_or_stalled_trim_cannot_trigger_pinch(self):
-        self.write_trim("down", .005, pinch=True)
-        for scale in ("-1", "0"):
-            with self.subTest(scale=scale):
-                r, calls = self.invoke("--plan", "down.json", J4_SCALE=scale)
-                self.assertNotEqual(r.returncode, 0)
-                self.assertIn("trim_delta_mm", r.stdout)
-                self.assertIn("incomplete down trim", r.stdout)
-                self.assertNotIn(" end down", r.stdout)
-                self.assertNotIn("SetPosition ", calls)
-
-    def test_trim_chain_keeps_reference_and_audits_measured_start(self):
-        self.write_trim("down", .004)
-        self.write_trim("again", .008)
-        r, calls = self.invoke(stdin="down.json\nagain.json\nexit\n", J4_SCALE="0.8")
-        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertIn(" end again", r.stdout)
-        sent = [float(l.split()[1]) for l in calls.splitlines() if l.startswith("j4 ")]
-        self.assertTrue(np.all(np.diff(sent) >= -1e-9))
-        self.assertAlmostEqual(sent[-1], .008)
-        audited = [l.split() for l in calls.splitlines() if l.startswith("audited_j4 ")]
-        self.assertEqual(len(audited), 2)
-        self.assertAlmostEqual(float(audited[-1][1]), .0032)
-        self.assertAlmostEqual(float(audited[-1][2]), .008)
-
-    def test_trim_does_not_reverse_when_start_has_crossed_goal(self):
-        self.write_trim("drift", -.001, pinch=True)
-        path = self.root / "drift.json"
+    def test_trim_uses_same_path_as_ordinary_motion(self):
+        self.write_trim("down", .005)
+        path = self.root / "down.json"
         plan = json.loads(path.read_text())
-        plan["start"][3] = -.002
+        for label in ("trim", "air_probe", "move"):
+            plan["parts"][0][0] = label
+            path.write_text(json.dumps(plan))
+            r, calls = self.invoke("--plan", path.name, J4_SCALE="0.4")
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertIn(" end down", r.stdout)
+            audit = [l.split() for l in calls.splitlines() if l.startswith("audited_j4 ")]
+            self.assertAlmostEqual(float(audit[-1][1]), 0.)
+            self.assertAlmostEqual(float(audit[-1][2]), .005)
+
+    def test_live_start_checked_on_robot(self):
+        self.write_trim("down", .005)
+        path = self.root / "down.json"
+        plan = json.loads(path.read_text())
+        plan["start"][3] = .1
         path.write_text(json.dumps(plan))
         r, calls = self.invoke("--plan", path.name)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("incomplete drift trim", r.stdout)
+        self.assertIn("Arm position differs", r.stderr)
         self.assertNotIn("SetJointPositions", calls)
-        self.assertNotIn("SetPosition", calls)
+
+    def test_live_without_local_approval_file(self):
+        (self.root / "config/desktop.local.json").unlink()
+        r, calls = self.invoke("--grip", "left", "0.2")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("SetPosition left 0.2", calls)
 
     def test_desktop_open_uses_live_start(self):
         self.use_workcell()

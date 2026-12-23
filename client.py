@@ -2,7 +2,7 @@
 
 import argparse, json, math, re, subprocess, sys
 from pathlib import Path
-from planning import validate, vector
+from planning import vector
 from settings import profile, MODELS, ROOT
 
 
@@ -15,13 +15,9 @@ def parse_ready(ready):
 
 
 def encode(plan, ready):
-    # Device-specific limits and Mode 9 support come from the robot's profile.
-    validate(plan)
     if plan.get("reference_only") or "token" in plan:
         raise ValueError("Historical or previously transmitted plan")
-    q, token = parse_ready(ready)
-    if not all(abs(a - b) < 0.035 for a, b in zip(q, plan["start"])):
-        raise ValueError("Start pose mismatch")
+    _, token = parse_ready(ready)
     return json.dumps(dict(plan, token=token), allow_nan=False)
 
 

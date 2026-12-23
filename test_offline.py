@@ -17,9 +17,8 @@ class TestOffline(unittest.TestCase):
             (Path(d) / "config").mkdir()
             (Path(d) / "config/desktop.json").write_text(template)
             local = Path(d) / "config/desktop.local.json"
-            with self.assertRaisesRegex(RuntimeError, "Missing desktop.local"):
-                settings.profile(True, "desktop")
-            local.write_text("{}")
+            self.assertEqual(settings.profile(True, "desktop")["profile"], "desktop")
+            local.write_text('{"motion_enabled":false}')
             with self.assertRaisesRegex(RuntimeError, "motion_enabled"):
                 settings.profile(True, "desktop")
             local.write_text('{"hostname":"wrong-host","motion_enabled":true}')
@@ -97,7 +96,6 @@ class TestOffline(unittest.TestCase):
         self.assertEqual(json.loads(encode(plan, line))["token"], token)
         for bad in [
             dict(plan, reference_only=True),
-            dict(plan, start=[0.1] * 12),
             dict(plan, token=token),
         ]:
             with self.assertRaises(ValueError):

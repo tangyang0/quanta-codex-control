@@ -44,7 +44,7 @@ class ArmModel(unittest.TestCase):
                 np.testing.assert_allclose(report[side]["tcp"]["xyz_m"], expected)
                 np.testing.assert_allclose(report[side]["tcp"]["rpy_rad"], [0, 0, 0])
                 np.testing.assert_allclose(fk(np.zeros(6), arm)[0], expected)
-            self.assertFalse(config["motion_enabled"])
+            self.assertNotIn("motion_enabled", config)
 
     def test_lift_and_camera_frames(self):
         a, b = (assembly_frames("wheeled", h) for h in [0, 0.4])
@@ -112,7 +112,7 @@ class ArmModel(unittest.TestCase):
                 np.linalg.norm(tips["left"] - tips["right"]) * 1000, span_mm, places=5
             )
         for name in ASSEMBLIES:
-            self.assertEqual(nominal_profile(name)["motion"]["grip_max"], 0.31)
+            self.assertEqual(nominal_profile(name)["motion"]["grip_max"], 1.526 if name == "desktop" else 0.31)
 
     def test_compare_fixture_does_not_expect_individual_arm_joints(self):
         model = ASSEMBLIES["desktop"]

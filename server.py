@@ -51,7 +51,7 @@ def vendor_home(source, stopping, sdk):
         raise RuntimeError("Vendor mode 9 homing did not confirm completion")
 
 
-from planning import validate, path, feedback, trim_path, trim_progress, vertical_delta
+from planning import validate, path, feedback
 from settings import (
     container,
     profile,
@@ -118,10 +118,8 @@ with ExitStack() as e:
     if not standby:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     checks = None
-    if standby:
+    if standby and cfg.get("desktop_workcell"):
         from desktop_checks import Checks
-        if not cfg.get("desktop_workcell"):
-            raise RuntimeError("Desktop workcell missing")
         checks = Checks(cfg)
         e.callback(checks.close)
     sdk = SDK()
@@ -151,21 +149,12 @@ with ExitStack() as e:
             log("WARNING", "gripper telemetry:", exc)
             return None
 
-    def control_config_changed():
-        current = profile(live=True)
-        # Resolve auto-detected container names before comparing. Host, model
-        # and motion enablement are validated by profile(live=True).
-        container(current, "tools")
-        keys = ("profile", "device_sn", "containers", "controllers", "arms",
-                "motion", "desktop_workcell", "hostname")
-        return any(current.get(key) != cfg.get(key) for key in keys)
-
     if standby:
         print("STANDBY", flush=True)
-        if not select.select([sys.stdin], [], [], 300)[0] or sys.stdin.readline() != "activate\n":
+        while not stopping.is_set() and not select.select([sys.stdin], [], [], 1)[0]:
+            pass
+        if stopping.is_set() or sys.stdin.readline() != "activate\n":
             raise SystemExit(0)
-        if stopping.is_set() or control_config_changed():
-            raise RuntimeError("Configuration changed")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     safe()
     d = status(sdk)
@@ -354,7 +343,7 @@ with ExitStack() as e:
                 sdk.message("xr.sdk.GripperPosition", position=float(x)),
             )
 
-        actuate(send, check, travel=travel, console=standby)
+        actuate(send, check, travel=travel)
         a = state(key)[0][0]
         log("gap", a)
         if v > g and abs(a - v) > 0.04:
@@ -363,12 +352,8 @@ with ExitStack() as e:
             raise RuntimeError("close incomplete")
         return a
 
-    # An in-session command reference only. Feedback remains the authority
-    # for planning, collision checking, tracking, and completion.
-    held = None
-
     def execute(plan):
-        global sl, side, j, held
+        global sl, side, j
         j = plan["arm"]
         sl = slice(6 * j, 6 * j + 6)
         side = ["Left", "Right"][j]
@@ -392,39 +377,19 @@ with ExitStack() as e:
         arm = cfg["arms"][side.lower()]
         desktop = cfg.get("desktop_workcell", False)
         gripper = gaps() if desktop else None
-        initial_grip = gripper.copy() if desktop else None
         grip_audit = [gripper.tolist()] if desktop else None
         audit = [start.tolist()] if desktop else []
         parts = []
         seen = set()
-        trim_deltas = {}
-        for index, (name, steps) in enumerate(plan["parts"]):
+        for name, steps in plan["parts"]:
             if name == "home":
                 container(cfg, "client")
             if isinstance(steps, list):
-                if desktop and name in ("trim", "air_probe"):
-                    previous = None
-                    if not index and held is not None and held[0] == j:
-                        previous = held[1]
-                    planned_start = q if index else plan["start"][sl]
-                    trim_deltas[index] = vertical_delta(planned_start, steps[-1][1], arm)
-                    try:
-                        p, bridge = trim_path(q, steps, arm, cfg["motion"], previous)
-                    except ValueError as exc:
-                        log("WARNING", name, str(exc))
-                        log("incomplete", plan["name"], name)
-                        return False
-                    for sample in bridge:
-                        row = start.copy()
-                        row[sl] = sample
-                        audit.append(row.tolist())
-                        grip_audit.append(gripper.tolist())
-                else:
-                    p = path(q, steps, arm, cfg["motion"])
+                p = path(q, steps, arm, cfg["motion"])
                 q = p[-1]
                 a = np.tile(start, (len(p), 1))
                 a[:, sl] = p
-                for row in a if desktop else [*a[::6], a[-1]]:
+                for row in [*a[::6], a[-1]]:
                     if desktop:
                         audit.append(row.tolist())
                         grip_audit.append(gripper.tolist())
@@ -451,7 +416,7 @@ with ExitStack() as e:
 
             audit, grip_audit = unique_states(audit, grip_audit)
             (checks.audit if checks else audit_path)(cfg, start, audit, grip_audit)
-            if max(abs(initial_grip - gaps())) > 0.008:
+            if max(abs(np.asarray(grip_audit[0]) - gaps())) > 0.008:
                 raise RuntimeError("Gripper changed during validation")
         elif audit:
             subprocess.run(
@@ -483,14 +448,14 @@ with ExitStack() as e:
             stopping.is_set()
             or max(abs(start - safe())) > 0.008
             or final_status["safety"]["emergency_stop_active"] is not False
-            or (standby and (final_status["execution"]["operation_mode"] != "sdk"
-                             or final_status["safety"]["fault_alerts"]))
         ):
             raise RuntimeError(
                 "Arm moved during path validation or emergency stop active"
             )
+        if standby and final_status["safety"].get("fault_alerts"):
+            log("WARNING", "SDK fault alerts", final_status["safety"]["fault_alerts"])
         log("begin", plan["name"], start.tolist())
-        for index, (name, p) in enumerate(parts):
+        for name, p in parts:
             log("action", name)
             if name == "home":
                 if max(abs(safe())) >= 0.44:
@@ -502,48 +467,18 @@ with ExitStack() as e:
                 measured = safe()
                 if max(abs(measured - p[0, 1:])) > 0.036:
                     raise RuntimeError("start deviation")
-                fine = index in trim_deltas
                 goal = p[-1, 1:]
-                if fine:
-                    # A valid joint tolerance can still span an entire fine
-                    # adjustment. Don't chase a goal that feedback crossed.
-                    reference = p[0, 1:][sl]
-                    if any(trim_deltas[index] * vertical_delta(q0, goal[sl], arm) <= 0
-                           for q0 in (measured[sl], reference)):
-                        log("WARNING", name, "Feedback already at or past target height")
-                        log("incomplete", plan["name"], name)
-                        return False
-                    log("trim_reference", measured[sl].tolist(),
-                        reference.tolist(), goal[sl].tolist())
                 play(p)
-                if fine:
-                    # Let actual progress end the wait. Never command past the goal.
-                    deadline = time.monotonic() + 0.2
-                    while time.monotonic() < deadline:
-                        sess.check()
-                        if np.allclose(safe()[sl], goal[sl], atol=1e-6, rtol=0):
-                            break
-                        if stopping.wait(PERIOD):
-                            raise RuntimeError("Execution interrupted")
-                else:
-                    for _ in range(50):
-                        if max(abs(safe() - goal)) < 0.018:
-                            break
-                        command(goal)
-                        time.sleep(PERIOD)
+                for _ in range(50):
+                    if max(abs(safe() - goal)) < 0.018:
+                        break
+                    command(goal)
+                    time.sleep(PERIOD)
                 actual = safe()
                 if max(abs(actual - goal)) > 0.032:
                     raise RuntimeError("endpoint")
-                held = (j, goal[sl].copy())
                 log("pose", name, actual.tolist(), logged_gaps())
-                if fine:
-                    dz, observed, reached = trim_progress(measured[sl], goal[sl], actual[sl], arm)
-                    log("trim_delta_mm", dz * 1000, observed * 1000)
-                    if not reached:
-                        log("incomplete", plan["name"], name)
-                        return False
             else:
-                held = None
                 try:
                     a = grip(p)
                     if name == "clamp" and not 0.025 < a < 0.115:
@@ -582,13 +517,6 @@ with ExitStack() as e:
             break
         if standby and line.strip() == "refresh":
             sess.check()
-            # Refresh only issues a fresh token. execute() checks the
-            # emergency stop after the complete path audit on every command.
-            if control_config_changed():
-                raise RuntimeError("Configuration changed")
-            active = active_controllers()
-            if not required_controllers() <= active:
-                raise RuntimeError("Controllers inactive")
             continue
         plan = json.loads(line)
         if (

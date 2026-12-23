@@ -73,19 +73,14 @@ python3 -m venv .venv
 
 若程序提示 `Set containers.sdk` 或 `Set containers.tools`，用 `docker ps --format '{{.Names}}'` 查看当前容器，按下一步填入实际名称。配置留空时会自动匹配唯一的 `sdk_server` 和 `tools` 容器。
 
-## 3. 在机器人端保存一次配置
+## 3. 按需覆盖设备参数
 
-确认已选对设备、工作区可用、原厂急停可用后，为需要控制的机型创建本地文件。以下命令仅写配置，不会移动。文件已存在时保留原内容，按需编辑其中的 `motion_enabled`。
+普通控制可以直接跳到第 4 步。实机命令带 `--live` 即可执行，不再要求创建授权文件或写入 `motion_enabled: true`。升级前已有的设备配置继续生效，包括显式禁用项。桌面工位使用的安装修正与碰撞场景请保留，详见[桌面工位](docs/desktop_workcell.md)。
 
-```bash
-test -e config/desktop.local.json || printf '%s\n' '{"motion_enabled": true}' > config/desktop.local.json
-```
-
-本地文件只写要覆盖的字段。容器自动匹配成功就不用补写名称。手工指定时可参考下面的结构，名称换成实际值。
+机器人端按机型读取 `config/desktop.local.json` 或 `config/wheeled.local.json`。本地文件只写要覆盖的字段。容器自动匹配成功就不用补写名称。手工指定时可参考下面的结构，名称换成实际值。
 
 ```json
 {
-  "motion_enabled": true,
   "containers": {
     "sdk": "desktop-sdk_server-1",
     "tools": "desktop-tools-1"
@@ -107,7 +102,7 @@ test -e config/desktop.local.json || printf '%s\n' '{"motion_enabled": true}' > 
 
 看到 `end jog` 表示这次往返执行结束。这里回到试动前的姿态，不调用 Mode 9。
 
-单独把左夹爪设为 0.20。参数是 SDK 目标开度，沿用原称重程序的 0–0.31 范围和 0.5 秒开合周期。
+单独把左夹爪设为 0.20。参数是 SDK 目标开度，普通配置沿用 0–0.31 rad 范围。启用桌面工位模型后，两侧均可直接用普通计划或 --grip 指定开度，最大 1.526 rad，已有本地 grip_max 仍生效。行程不超过 0.31 rad 用时 0.5 秒，更长行程按比例延长运动段。
 
 ```bash
 .venv/bin/python client.py --local --profile desktop --live --grip left 0.20
@@ -146,7 +141,7 @@ test -e config/desktop.local.json || printf '%s\n' '{"motion_enabled": true}' > 
 
 **只有涉及工作坐标的动作才需要对应标定。** 按工作台坐标抓取时，在规划端填写对应侧的 `base_xyz`（运动学参考点，米）、`base_rpy`（XYZ 外旋，弧度）及 `tool_xyz`（工具偏移，米）。本仓库 EX001 模型的参考点位于安装座局部 Z 轴上方 115.5 mm，见[换算说明](config/README.md)。给 `box.fk` 和 `box.solve` 传入所选臂配置，两端自定义工具偏移保持一致。视觉定位另用现场相机标定。桌面版不要套用轮式版的工位和历史轨迹。
 
-**只有用到回零才需要回零服务。** 轮式版沿用厂家 Mode 9，先撤到近零位，再在计划末尾使用 `["home", 0]`，以 `home_confirmed` 为准。桌面版默认关闭，核实厂家支持后在机器人端设置 `"motion": {"mode9": true}`。仅在回零容器无法自动匹配时才需要填写 `containers.client`。
+**只有用到回零才需要回零服务。** 两款配置都允许请求厂家 Mode 9，先撤到近零位，再在计划末尾使用 `["home", 0]`，以 `home_confirmed` 为准。桌面实机是否支持取决于厂家服务。设备端显式配置 `"motion": {"mode9": false}` 仍会禁用该动作。仅在回零容器无法自动匹配时才需要填写 `containers.client`。
 
 ## 遇到报错时
 

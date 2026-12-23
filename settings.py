@@ -41,8 +41,6 @@ def profile(live=False, name=None):
     if name not in MODELS:
         raise ValueError("Unknown profile")
     path = ROOT / f"config/{name}.local.json"
-    if live and not path.is_file():
-        raise RuntimeError(f"Missing {path.name}. Live control disabled.")
     data = json.loads((ROOT / f"config/{name}.json").read_text())
     if path.exists():
         _merge(data, json.loads(path.read_text()))
@@ -51,7 +49,7 @@ def profile(live=False, name=None):
     if live:
         if data["hostname"] and data["hostname"] != socket.gethostname():
             raise RuntimeError(f"Wrong host for {path.name}: {socket.gethostname()}")
-        if data.get("motion_enabled") is not True:
+        if data.get("motion_enabled", True) is not True:
             raise RuntimeError(f"Live control disabled in {path.name} (motion_enabled)")
     return data
 
