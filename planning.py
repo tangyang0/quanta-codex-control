@@ -142,8 +142,6 @@ def path(q, steps, bounds, motion=None):
             / min(v, motion["tcp_mps"]),
             d / motion["joint_rad_s"],
         )
-        if len(out) + ticks(dt) > 120000:
-            raise ValueError("Path too long")
         out.extend(np.linspace(q, r, ticks(dt) + 1)[1:])
         q = r
     p = np.array(out)

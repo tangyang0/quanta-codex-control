@@ -64,9 +64,46 @@ def requested_views(photos, verbose):
     return list(CAMERAS) if photos else []
 
 
+def status_report(sdk):
+    status = json.loads(
+        sdk.call(
+            "RobotStatus",
+            "GetRobotStatus",
+            "xr.sdk.GetRobotStatusReply",
+            sdk.message("xr.sdk.GetRobotStatusRequest"),
+            timeout=3,
+        ).json
+    )
+    safety, execution = status["safety"], status["execution"]
+    return dict(
+        estop=safety["emergency_stop_active"],
+        faults=safety.get("fault_alerts"),
+        components=status.get("health", {}).get("component_health") or {},
+        active_errors=status.get("health", {}).get("active_error_codes"),
+        occupied=bool(execution["control_owner"]),
+        mode=execution["operation_mode"],
+        states=[execution.get("arm_state_" + s) for s in SIDES],
+    )
+
+
 def inspect(c, photos, verbose=False):
     if c.get("hostname") and socket.gethostname() != c["hostname"]:
         raise RuntimeError("Desktop hostname mismatch")
+    if not verbose:
+        if photos:
+            topics = c.get("camera_topics", {})
+            cameras = {k: topics[k] for k in CAMERAS if topics.get(k)}
+            if not cameras:
+                raise ValueError("No camera_topics configured")
+            data = subprocess.check_output(
+                ["docker", "exec", "-i", container(c, "tools"), "bash", "-lc",
+                 'source /opt/xr/bot/setup.bash && exec python3 -c "$1"',
+                 "photos", (ROOT / "robot_sdk/photos.py").read_text()],
+                input=json.dumps(cameras), text=True, timeout=12,
+            )
+            return {"frames": json.loads(data)}
+        with closing(SDK()) as sdk:
+            return status_report(sdk)
     with closing(SDK()) as sdk:
         verify_model(sdk, c)
         info = sdk.call("System", "GetStaticInfo", "xr.sdk.RobotStaticInfo")
@@ -75,7 +112,7 @@ def inspect(c, photos, verbose=False):
         scene = geometry(c) if c.get("desktop_workcell") else None
         spacing = (
             assembly_spacing(ROOT / "config/desktop.local.urdf", scene)
-            if verbose and scene and scene.get("assembly_source")
+            if scene and scene.get("assembly_source")
             and (ROOT / "config/desktop.local.urdf").is_file()
             else None
         )
@@ -132,25 +169,7 @@ def inspect(c, photos, verbose=False):
             if list(js.name) != c["arms"][side]["joint_names"]:
                 raise RuntimeError(f"{side} joint order mismatch")
             report["arms"][side] = [list(js.position), grip]
-        status = json.loads(
-            sdk.call(
-                "RobotStatus",
-                "GetRobotStatus",
-                "xr.sdk.GetRobotStatusReply",
-                sdk.message("xr.sdk.GetRobotStatusRequest"),
-                timeout=3,
-            ).json
-        )
-        safety, execution = status["safety"], status["execution"]
-        report.update(
-            estop=safety["emergency_stop_active"],
-            faults=safety["fault_alerts"],
-            components=status.get("health", {}).get("component_health") or {},
-            active_errors=status.get("health", {}).get("active_error_codes"),
-            occupied=bool(execution["control_owner"]),
-            mode=execution["operation_mode"],
-            states=[execution["arm_state_" + s] for s in SIDES],
-        )
+        report.update(status_report(sdk))
     return report
 
 
@@ -282,6 +301,19 @@ def main():
         text=True,
     )
     r = json.loads(output)
+    if not args.verbose:
+        if args.photos:
+            frames = r["frames"]
+            if not frames:
+                print("未收到照片")
+                return 1
+            print("现场单帧", save_photos(frames))
+            for key in CAMERAS:
+                if key not in frames:
+                    print("WARNING", key, "无照片")
+        else:
+            print("模式", r["mode"], "急停", r["estop"], "占用", r["occupied"], "告警", r["faults"])
+        return 0
     issues = blockers(c, r)
     print(
         f"{host}  desktop {r['version']}  只读预检  {datetime.now():%Y-%m-%d %H:%M:%S}"
@@ -290,21 +322,20 @@ def main():
         f"工作模式 {r['mode']}  双臂 {r['states']}  急停 {r['estop']}  "
         f"占用 {r['occupied']}  全局告警 {r['faults']}"
     )
-    if args.verbose:
-        print("SDK 组件状态", r["components"], "活动错误码", r["active_errors"])
-        print("底层电机诊断 [级别, 各电机错误码]", r["motors"])
-        print("运动单元 [状态, 错误数]", r["units"])
-        print("SDK 电机状态话题发布者数量", r["motor_publishers"])
-        if r.get("spacing_mm") is not None:
-            print(f"官方 URDF 标称装配匹配，标称间距 {r['spacing_mm']:.2f} mm")
-        for side, (q, grip) in r["arms"].items():
-            print(side, "rad", np.round(q, 5).tolist(), "夹爪", round(grip, 5))
-        print(
-            "可读相机",
-            sorted(r["frames"]),
-            "安全控制器",
-            r["controllers"].get(c["controllers"]["safety"]),
-        )
+    print("SDK 组件状态", r["components"], "活动错误码", r["active_errors"])
+    print("底层电机诊断 [级别, 各电机错误码]", r["motors"])
+    print("运动单元 [状态, 错误数]", r["units"])
+    print("SDK 电机状态话题发布者数量", r["motor_publishers"])
+    if r.get("spacing_mm") is not None:
+        print(f"官方 URDF 标称装配匹配，标称间距 {r['spacing_mm']:.2f} mm")
+    for side, (q, grip) in r["arms"].items():
+        print(side, "rad", np.round(q, 5).tolist(), "夹爪", round(grip, 5))
+    print(
+        "可读相机",
+        sorted(r["frames"]),
+        "安全控制器",
+        r["controllers"].get(c["controllers"]["safety"]),
+    )
     print("工位综合检查", r["service"])
     print("机器人运动开关", r["enabled"])
     if args.photos:

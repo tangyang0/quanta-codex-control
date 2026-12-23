@@ -13,10 +13,15 @@ from sensor_msgs.msg import CompressedImage
 
 def sample(msg, offset=(0, 0)):
     image = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
-    if image is None or image.shape != (720, 1280, 3):
+    if image is None:
         raise ValueError("Unknown front image")
+    if image.shape[:2] != (720, 1280):
+        image = cv2.resize(image, (1280, 720))
     dx, dy = offset
-    _, g, r = cv2.split(image[524+dy:562+dy, 556+dx:661+dx].astype(np.int16))
+    crop = image[524+dy:562+dy, 556+dx:661+dx]
+    if crop.shape[:2] != (38, 105):
+        raise ValueError("Scale outside frame")
+    _, g, r = cv2.split(crop.astype(np.int16))
     mask = (g - r > 38) & (g > 112)
     if np.median(g[5:31, 7:29]) > 100:
         raise ValueError("Display moved or occluded")
@@ -53,6 +58,8 @@ def main():
     offset = tuple(map(int, sys.argv[1:3])) or (0, 0)
     topic = sys.argv[3] if len(sys.argv) > 3 else "/camera_head_front/color/image_raw/compressed"
 
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 24
+
     def receive(msg):
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         if not -0.1 <= time.time() - stamp < 0.8 or (
@@ -69,9 +76,9 @@ def main():
     )
     end = time.monotonic() + 6
     try:
-        while len(data) < 72 and time.monotonic() < end:
+        while len(data) < count and time.monotonic() < end:
             rclpy.spin_once(node, timeout_sec=0.15)
-        if len(data) != 72:
+        if len(data) != count:
             raise RuntimeError("Insufficient fresh frames")
         print(json.dumps([s for _, s in data]))
     finally:

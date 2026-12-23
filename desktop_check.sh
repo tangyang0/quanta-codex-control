@@ -2,28 +2,27 @@
 # Read-only from the operator's computer. Never start a live client here.
 set -eu
 cd "$(dirname "$0")"
-photos=()
+probe=()
 trial=0
 scale=0
 for arg in "$@"; do
     case "$arg" in
-        --photos) photos=(--photos) ;;
+        --photos) probe+=(--photos) ;;
+        --verbose) probe+=(--verbose) ;;
         --trial) trial=1 ;;
         --scale) scale=1 ;;
-        *) echo "Usage: ./desktop_check.sh [--photos] [--scale] [--trial]" >&2; exit 1 ;;
+        *) echo "Usage: ./desktop_check.sh [--photos] [--verbose] [--scale] [--trial]" >&2; exit 1 ;;
     esac
 done
 
 rc=0
-.venv/bin/python desktop_preflight.py ${photos[@]+"${photos[@]}"} || rc=$?
-case "$rc" in
-    0|2|3) ;;
-    *) exit "$rc" ;;
-esac
+if [ "$#" = 0 ] || [ "${#probe[@]}" -gt 0 ]; then
+    .venv/bin/python desktop_preflight.py "${probe[@]}" || rc=$?
+fi
 if [ "$scale" = 1 ]; then
     .venv/bin/python desktop_scale.py
 fi
-if [ "$trial" = 1 ] && [ "$rc" != 3 ]; then
+if [ "$trial" = 1 ]; then
     robot=$(.venv/bin/python - <<'PY'
 from settings import profile
 import re

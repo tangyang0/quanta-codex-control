@@ -16,6 +16,16 @@ from planning import validate
 
 
 class ClearanceTest(unittest.TestCase):
+    def test_unique_states_keeps_small_changes_and_jaw_motion(self):
+        q = [0.] * 12
+        other = [1e-9] + q[1:]
+        g = [0., 0.]
+        opened = [0., .001]
+        self.assertEqual(
+            workcell.unique_states([q, q, q, other, q], [g, g, opened, g, g]),
+            ([q, q, other], [g, opened, g]),
+        )
+
     def test_remove_only_fully_contained_obstacles(self):
         from robot_sdk.model_service import distinct_boxes
 
@@ -120,10 +130,12 @@ class TrialTest(unittest.TestCase):
         long_read = np.tile(frames("  2000"), (3, 1, 1))
         self.assertEqual(decode(long_read), Decimal("20.00"))
         long_read[-24:] = frames("  2001")
+        self.assertEqual(decode(long_read), Decimal("20.00"))
+        long_read[-24:] = frames("  2003")
         with self.assertRaises(ValueError):
             decode(long_read)
         unstable = frames("  2000")
-        unstable[-8:] = frames("  2001")[-8:]
+        unstable[-8:] = frames("  2003")[-8:]
         for bad in [
             unstable,
             frames("      "),
@@ -132,6 +144,18 @@ class TrialTest(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 decode(bad)
+
+    def test_retry_only_after_inconclusive_scale(self):
+        import desktop_scale
+        cfg = {"ssh_alias": "desk", "containers": {"tools": "tools"}}
+        with patch.object(desktop_scale, "profile", return_value=cfg), \
+                patch.object(desktop_scale.subprocess, "check_output", return_value="[]") as call, \
+                patch.object(desktop_scale, "decode", side_effect=[ValueError("Unstable"), Decimal("19.42")]), \
+                patch("builtins.print") as output:
+            desktop_scale.main()
+        self.assertEqual(call.call_count, 2)
+        self.assertTrue(call.call_args.args[0][-1].endswith(" 72"))
+        self.assertIn("19.42", output.call_args.args[0])
 
     def test_scale_uses_configured_container_and_front_topic(self):
         import desktop_scale
@@ -147,6 +171,7 @@ class TrialTest(unittest.TestCase):
                 patch.object(desktop_scale, "decode", return_value=Decimal(0)), \
                 patch("builtins.print"):
             desktop_scale.main()
+        self.assertEqual(call.call_count, 1)
         argv = shlex.split(call.call_args.args[0][-1])
         self.assertIn("other-tools-1", argv)
         self.assertEqual(argv[-3:], ["-46", "-14", "/desk/camera/compressed"])

@@ -49,7 +49,7 @@ def check(node, request_data, client=None):
         r"/quanta_desktop/workcell_[0-9a-f]{16}/check_state_validity", endpoint
     ):
         raise ValueError("Unknown state validator")
-    batch_size = 6 if client is not None else 1
+    batch_size = 6 if endpoint != "/check_state_validity" else 1
     queries = []
     if client is None:
         client = node.create_client(GetStateValidity, endpoint)

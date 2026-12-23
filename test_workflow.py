@@ -172,6 +172,13 @@ class Workflow(unittest.TestCase):
                 self.assertNotIn("Refreshing SDK", r.stdout)
                 self.assertIn(" end grip", r.stdout)
 
+    def test_jog_does_not_command_the_gripper(self):
+        self.use_workcell()
+        r, calls = self.invoke("--jog-deg", "right", "1", "1", INACTIVE="right_gripper")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("MoveIt", calls)
+        self.assertNotIn("SetPosition ", calls)
+
     def test_relevant_controllers_still_required(self):
         for controller in ("left_gripper", "safety", "right_arm_joint"):
             with self.subTest(controller=controller):

@@ -42,6 +42,19 @@ def geometry(c):
     return d
 
 
+def unique_states(positions, grips):
+    """Deduplicate only identical full states within one static scene request."""
+    seen = set()
+    rows, jaws = [], []
+    for q, g in zip(positions, grips, strict=True):
+        key = (*q, *g)
+        if key not in seen:
+            seen.add(key)
+            rows.append(q)
+            jaws.append(g)
+    return rows, jaws
+
+
 def audit(c, start, positions, grips=None):
     if not len(positions):
         raise ValueError("Empty collision audit")

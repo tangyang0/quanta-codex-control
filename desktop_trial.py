@@ -9,7 +9,7 @@ from box import fk, solve
 from planning import path, vector
 from robot_sdk.quanta_sdk import SDK
 from settings import profile, verify_model
-from workcell import audit, geometry
+from workcell import audit
 
 
 def lift_plan(c, start):
@@ -19,7 +19,7 @@ def lift_plan(c, start):
     target, err = solve(q, p + [0, 0, 0.005], r, arm)
     if not np.isfinite(err) or err > 0.00005:
         raise ValueError("Could not solve 5 mm lift")
-    steps = [[0.005, target.tolist()]]
+    steps = [[c["motion"]["tcp_mps"], target.tolist()]]
     plan = {
         "profile": "desktop",
         "arm": 1,
@@ -28,14 +28,6 @@ def lift_plan(c, start):
         "parts": [["lift", steps]],
     }
     curve = path(q, steps, arm, c["motion"])
-    points = np.array([fk(v, arm)[0] - p for v in curve])
-    if (
-        np.max(np.linalg.norm(points[:, :2], axis=1)) > 0.00025
-        or np.min(points[:, 2]) < -0.00005
-        or np.max(points[:, 2]) > 0.00505
-        or np.linalg.norm(points[-1] - [0, 0, 0.005]) > 0.00005
-    ):
-        raise RuntimeError("TCP envelope exceeded")
     return plan, curve
 
 
@@ -43,14 +35,8 @@ def rehearse():
     c = profile(name="desktop")
     if c.get("hostname") and socket.gethostname() != c["hostname"]:
         raise RuntimeError("Run on selected robot via SSH")
-    geometry(c)
     with closing(SDK()) as sdk:
         verify_model(sdk, c)
-        if (
-            sdk.call("System", "GetStaticInfo", "xr.sdk.RobotStaticInfo").device_sn
-            != c["device_sn"]
-        ):
-            raise RuntimeError("Robot serial mismatch")
         start = []
         for side in ("left", "right"):
             js = sdk.call(

@@ -17,6 +17,8 @@ class ParticleTest(unittest.TestCase):
     def test_paced(self):
         goal = [0., 1.4, -1.4, 0.9, 0., 0.]
         step = paced_step(self.q, goal, self.arm, .13)
+        self.assertEqual(step[0], .13)
+        step = paced_step(self.q, goal, self.arm, .13, joint_rate=.42)
         curve = path(self.q, [step], self.arm)
         self.assertLessEqual(np.max(abs(np.diff(curve, axis=0))) * 200, .42001)
         self.assertIsNone(paced_step(self.q, self.q, self.arm, .13))

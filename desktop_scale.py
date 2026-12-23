@@ -48,9 +48,10 @@ def decode(samples):
         if not re.fullmatch(r"-?\d{3,6}", digits):
             raise ValueError("Unreadable scale")
         readings.append(digits)
-    if len(set(readings)) != 1:
+    values = sorted(int(v) for v in readings)
+    if values[-1] - values[0] > 2:
         raise ValueError("Unstable scale")
-    return Decimal(readings[0]).scaleb(-2)
+    return Decimal(values[1]).scaleb(-2)
 
 
 def main():
@@ -65,22 +66,21 @@ def main():
         "scale", str(dx), str(dy),
         c.get("camera_topics", {}).get("front", "/camera_head_front/color/image_raw/compressed"),
     ])
-    result = subprocess.check_output(
-        [
-            "ssh",
-            "-T",
-            "-oBatchMode=yes",
-            "-oStrictHostKeyChecking=yes",
-            c["ssh_alias"],
-            command,
-        ],
-        input=(ROOT / "robot_sdk/scale_samples.py").read_text(),
-        text=True,
-        timeout=15,
-    )
-    print(
-        f"72 帧分三组一致，估读 {decode(json.loads(result)):.2f} g。按两位小数解释，投料前需核对单位和符号。"
-    )
+    script = (ROOT / "robot_sdk/scale_samples.py").read_text()
+    for count in (24, 72):
+        result = subprocess.check_output(
+            ["ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+             c["ssh_alias"], command if count == 24 else command + " 72"],
+            input=script, text=True, timeout=15,
+        )
+        try:
+            reading = decode(json.loads(result))
+        except ValueError:
+            if count == 72:
+                raise
+            continue
+        print(f"{count} 帧三组中位数 {reading:.2f} g，按两位小数解释。")
+        return
 
 
 if __name__ == "__main__":

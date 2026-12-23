@@ -376,8 +376,10 @@ with ExitStack() as e:
         # the opposite gripper controller. Both arm controllers stay active.
         if any(name == "home" for name, _ in plan["parts"]):
             grippers = ("left_gripper", "right_gripper")
-        else:
+        elif any(not isinstance(steps, list) for _, steps in plan["parts"]):
             grippers = (side.lower() + "_gripper",)
+        else:
+            grippers = ()
         needed = required_controllers(grippers)
         if not needed <= active:
             missing = needed - active_controllers()
@@ -445,8 +447,9 @@ with ExitStack() as e:
                     grip_audit.append(gripper.tolist())
             parts.append((name, steps))
         if desktop:
-            from workcell import audit as audit_path
+            from workcell import audit as audit_path, unique_states
 
+            audit, grip_audit = unique_states(audit, grip_audit)
             (checks.audit if checks else audit_path)(cfg, start, audit, grip_audit)
             if max(abs(initial_grip - gaps())) > 0.008:
                 raise RuntimeError("Gripper changed during validation")
@@ -514,10 +517,14 @@ with ExitStack() as e:
                         reference.tolist(), goal[sl].tolist())
                 play(p)
                 if fine:
-                    # Observe after the servo delay without pushing past the goal.
-                    if stopping.wait(0.2):
-                        raise RuntimeError("Execution interrupted")
-                    sess.check()
+                    # Let actual progress end the wait. Never command past the goal.
+                    deadline = time.monotonic() + 0.2
+                    while time.monotonic() < deadline:
+                        sess.check()
+                        if np.allclose(safe()[sl], goal[sl], atol=1e-6, rtol=0):
+                            break
+                        if stopping.wait(PERIOD):
+                            raise RuntimeError("Execution interrupted")
                 else:
                     for _ in range(50):
                         if max(abs(safe() - goal)) < 0.018:
@@ -566,7 +573,9 @@ with ExitStack() as e:
         token = secrets.token_hex(12)
         log("ready", safe().tolist(), token)
         # stdin closes with the SSH session. Never read stale commands from disk.
-        if not select.select([sys.stdin], [], [], 60)[0] or stopping.is_set():
+        while not stopping.is_set() and not select.select([sys.stdin], [], [], 1)[0]:
+            sess.check()
+        if stopping.is_set():
             break
         line = sys.stdin.readline()
         if not line or line.strip() == "exit":

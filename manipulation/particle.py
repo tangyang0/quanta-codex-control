@@ -5,16 +5,14 @@ from box import fk, rot
 from planning import vector
 
 
-def paced_step(q, goal, arm, speed, *, joint_rate=0.42):
-    """Match planning.path's 10 intervals and slow rotation-heavy legs.
-
-    Append the result to a shared list of steps for continuous motion.
-    Pass that list through the ordinary planner and collision checker.
-    """
+def paced_step(q, goal, arm, speed, *, joint_rate=None):
+    """Use the profile speed unless the caller requests slower pacing."""
     start, end = (vector(v, 6).astype(float) for v in (q, goal))
     span = np.max(np.abs(end - start))
     if span < 1e-6:
         return None
+    if joint_rate is None:
+        return [float(speed), end.tolist()]
     xyz = [fk(row, arm)[0] for row in np.linspace(start, end, 11)]
     arc = 10 * np.linalg.norm(np.diff(xyz, axis=0), axis=1).max()
     return [float(min(speed, joint_rate * arc / span)), end.tolist()]
