@@ -90,6 +90,11 @@ class TrialTest(unittest.TestCase):
         self.assertEqual(decode(frames("   000")), Decimal("0.00"))
         self.assertEqual(decode(frames(" -0123")), Decimal("-1.23"))
         self.assertEqual(decode(frames("  2000")), Decimal("20.00"))
+        long_read = np.tile(frames("  2000"), (3, 1, 1))
+        self.assertEqual(decode(long_read), Decimal("20.00"))
+        long_read[-24:] = frames("  2001")
+        with self.assertRaises(ValueError):
+            decode(long_read)
         unstable = frames("  2000")
         unstable[-8:] = frames("  2001")[-8:]
         for bad in [

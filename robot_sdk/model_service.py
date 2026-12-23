@@ -39,7 +39,7 @@ class Model:
                 connector.set("rpy", " ".join(map(str, mount["base_rpy"])))
             xml = ET.tostring(root, encoding="unicode")
         self.envelopes = {}
-        self.finger_vertices = {}
+        self.finger_boxes = {}
         self.feedback = None
         self.obstacles = np.array(list(workcell["boxes"].values()), float)
         if not np.isfinite(self.obstacles).all() or np.any(self.obstacles[:, 1] <= 0):
@@ -77,8 +77,16 @@ class Model:
                     or not 0.001 < np.max(np.abs(vertices)) < 1
                 ):
                     raise ValueError("Invalid STL geometry")
-                if name == "right_arm_gripper_left_link":
-                    self.finger_vertices[name] = np.unique(vertices, axis=0).astype(float)
+                if name.endswith(("_gripper_left_link", "_gripper_right_link")):
+                    # Partition by centroid, enclose all three vertices of each face.
+                    faces = triangles["vertices"].astype(float)
+                    cells = np.floor(faces.mean(axis=1) / 0.01)
+                    keys, ids = np.unique(cells, axis=0, return_inverse=True)
+                    lower = np.full(keys.shape, np.inf)
+                    upper = np.full(keys.shape, -np.inf)
+                    np.minimum.at(lower, ids.ravel(), faces.min(axis=1))
+                    np.maximum.at(upper, ids.ravel(), faces.max(axis=1))
+                    self.finger_boxes[name] = ((lower + upper) / 2, (upper - lower) / 2)
                 lo, hi = vertices.min(axis=0), vertices.max(axis=0)
                 self.envelopes[name] = ((hi + lo) / 2, (hi - lo) / 2)
         if len(self.envelopes) != 22:
@@ -148,14 +156,20 @@ class Model:
             bounds = np.abs(rotation) @ half
             margin = 0.0 if name.endswith("_arm_base_link") else 0.015
             gap = np.abs(self.obstacles[:, 0] - xyz) - self.obstacles[:, 1] / 2 - bounds
-            # Tight world AABB of all mesh vertices also encloses every triangle.
-            if name in self.finger_vertices and (gap.max(axis=1) <= margin).any():
-                v = self.finger_vertices[name] @ rotation.T + transform[:3, 3]
-                lo, hi = v.min(axis=0), v.max(axis=0)
-                gap = np.abs(self.obstacles[:, 0] - (lo + hi) / 2) - (
-                    self.obstacles[:, 1] + hi - lo) / 2
-            if not np.isfinite(gap).all() or (gap.max(axis=1) <= margin).any():
+            if not np.isfinite(gap).all():
                 return False
+            nearby = self.obstacles[gap.max(axis=1) <= margin]
+            if not len(nearby):
+                continue
+            if name not in self.finger_boxes:
+                return False
+            centers, halves = self.finger_boxes[name]
+            world = centers @ rotation.T + transform[:3, 3]
+            radii = halves @ np.abs(rotation).T
+            for pos, size in nearby:
+                separation = np.abs(world - pos) - size / 2 - radii
+                if not np.isfinite(separation).all() or (separation.max(axis=1) <= margin).any():
+                    return False
         return True
 
     def workcell(self, req, res):

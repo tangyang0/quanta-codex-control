@@ -34,7 +34,7 @@ DIGITS = dict(
 
 def decode(samples):
     x = np.asarray(samples)
-    if x.shape != (24, 6, 7) or not np.isfinite(x).all() or x.min() < 0 or x.max() > 9:
+    if x.shape not in ((24, 6, 7), (72, 6, 7)) or not np.isfinite(x).all() or x.min() < 0 or x.max() > 9:
         raise ValueError("Invalid scale samples")
     readings = []
     for window in np.split(x, 3):
@@ -59,6 +59,7 @@ def main():
         or c["containers"]["tools"] != "desktop-debug-1"
     ):
         raise ValueError("Unknown installation")
+    dx, dy = map(int, c.get("scale_offset_px", [0, 0]))
     result = subprocess.check_output(
         [
             "ssh",
@@ -66,14 +67,14 @@ def main():
             "-oBatchMode=yes",
             "-oStrictHostKeyChecking=yes",
             c["ssh_alias"],
-            "docker exec -i desktop-debug-1 bash -lc 'source /opt/xr/bot/setup.bash && exec python3 -'",
+            f"docker exec -i desktop-debug-1 bash -lc 'source /opt/xr/bot/setup.bash && exec python3 - {dx} {dy}'",
         ],
         input=(ROOT / "robot_sdk/scale_samples.py").read_text(),
         text=True,
         timeout=15,
     )
     print(
-        f"24 帧分三组一致，估读 {decode(json.loads(result)):.2f} g。按两位小数解释，投料前需核对单位和符号。"
+        f"72 帧分三组一致，估读 {decode(json.loads(result)):.2f} g。按两位小数解释，投料前需核对单位和符号。"
     )
 
 

@@ -4,14 +4,14 @@
 
 ## 碰撞模型
 
-本机的 /planning_robot_description 将从臂间距设为 1 m。桌面装配文件及手册标明间距 580 mm。desktop_workcell 启用时，机器人端的只读服务按 workcell.local.json 修正装配，保留原厂 SRDF 和 MoveIt 检查，使用 STL 包围体检查桌面、秤、容器和后方工具。右夹指在粗包围盒间隙不足时以完整网格顶点重算世界坐标包围盒。夹爪闭合附近的负零偏只在模型中按闭合位处理，日志保留原始反馈。夹爪开合也按开度插值检查。
+本机的 /planning_robot_description 将从臂间距设为 1 m。桌面装配文件及手册标明间距 580 mm。desktop_workcell 启用时，机器人端的只读服务按 workcell.local.json 修正装配，保留原厂 SRDF 和 MoveIt 检查，使用 STL 包围体检查桌面、秤、容器和后方工具。夹指在整体包围盒间隙不足时按网格分区复核，每个分区包含分配给它的完整三角面，保留 15 mm 余量。夹爪闭合附近的负零偏只在模型中按闭合位处理，日志保留原始反馈。夹爪开合也按开度插值检查。
 
-机器人端用 ./model_service.sh status 查询，容器重启后按需 start。场景参数或服务代码更新后用 stop 和 start 重新加载。这里的容器仍按封闭体建模，暂未覆盖盒内抓取与附着物。静态工位模型无法识别临时物品或人员。图像和深度流不参与纯关节碰撞计算。
+机器人端用 ./model_service.sh status 查询，容器重启后按需 start。场景参数或服务代码更新后用 stop 和 start 重新加载。当前单料工位将盒底和四壁分别建模，尚未覆盖附着物。静态工位模型无法识别临时物品或人员。图像和深度流不参与纯关节碰撞计算。
 
 ## 可选工具
 
 - desktop_preflight.py 支持 --verbose 和 --photos。desktop_check.sh 额外使用当前姿态只读演练右臂上抬 5 mm，可加 --scale。缺少相机帧只在诊断中提示。以上诊断不接管控制权，不是会话前置步骤。
-- desktop_scale.py 按固定窗口采 24 帧分三组解码。当前现场只核对过空盒 0.00，未用砝码核实非零读数。
+- desktop_scale.py 按设备参数 scale_offset_px 修正读数窗口，采 72 帧分三组解码。当前现场只核对过空盒 0.00，未用砝码核实非零读数。
 - recording/capture.py 在机器人端同步记录三路相机与关节数据。recording/export.py 按时间戳导出。运行数据保存在 runs 下。
 - client.py 保留桌面单次动作 --first-lift、--first-grip、--trial-close、--full-open。分别用于右臂上抬、右夹爪小幅开合、闭合、全开。只在明确下达实机任务时使用。普通 --grip 仍为 0 至 0.31。单次开度变化不超过 0.31 rad 时沿用 0.5 秒周期，长行程按实际角度等比例延长平滑运动段，末尾留 0.1 秒读取反馈。
 
