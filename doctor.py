@@ -45,9 +45,8 @@ def inspect_robot(c, full=False):
                     if device != "gripper":
                         raise
                     print("WARNING", key, exc)
-    from workcell import endpoint
     for role, services in [
-        ("tools", [endpoint(c)]),
+        ("tools", ["/check_state_validity"]),
         (
             "client",
             [

@@ -8,8 +8,7 @@ from decimal import Decimal
 
 import numpy as np
 
-from settings import profile
-from workcell import ROOT
+from settings import ROOT, profile
 
 DIGITS = dict(
     zip(

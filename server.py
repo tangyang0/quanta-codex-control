@@ -116,11 +116,6 @@ with ExitStack() as e:
     lock = e.enter_context((Path.home() / ".dreamlabs/arms.lock").open("a+"))
     if not standby:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    checks = None
-    if standby and cfg.get("desktop_workcell"):
-        from desktop_checks import Checks
-        checks = Checks(cfg)
-        e.callback(checks.close)
     sdk = SDK()
     e.callback(sdk.close)
     subs = {}
@@ -188,8 +183,6 @@ with ExitStack() as e:
         )
 
     def active_controllers():
-        if checks:
-            return checks.controllers()
         cmd = [
             "docker",
             "exec",
@@ -391,9 +384,9 @@ with ExitStack() as e:
                 steps = np.c_[np.arange(len(p)) / HZ, a]
             parts.append((name, steps))
         if audit:
-            from workcell import audit as audit_path
+            from motion_audit import audit as audit_path
 
-            (checks.audit if checks else audit_path)(cfg, start, audit)
+            audit_path(cfg, start, audit)
         final_status = status(sdk)
         if (
             stopping.is_set()

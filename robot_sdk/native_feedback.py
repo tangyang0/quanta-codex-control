@@ -1,6 +1,7 @@
 from settings import container, profile
 """Host-side cache for one container ROS subscriber, shared by both arms."""
 import json
+import math
 from pathlib import Path
 import subprocess
 import threading
@@ -33,6 +34,13 @@ class Feedback:
                 if not line.startswith("{"):
                     continue
                 state = json.loads(line)
+                topic = state["topic"]
+                if topic.endswith(("_arm/joint_states", "_gripper/joint_states")):
+                    # Discard a broken packet without failing the subscription.
+                    positions = state.get("positions") or ()
+                    size = 6 if topic.endswith("_arm/joint_states") else 1
+                    if len(positions) != size or not all(map(math.isfinite, positions)):
+                        continue
                 with self.condition:
                     self.samples[state["topic"]] = (state, time.monotonic())
                     self.condition.notify_all()
@@ -53,16 +61,12 @@ class Feedback:
                 sample = self.samples.get(topic)
                 if sample is not None:
                     state, received = sample
-                    source_age = time.time() - state['stamp']
-                    if time.monotonic()-received <= .2 and -.1 <= source_age < .2:
-                        return state
-                remaining = deadline-time.monotonic()
+                    if time.monotonic() - received <= .2:
+                        if topic.endswith("/joint_states") or -.1 <= time.time() - state["stamp"] < .2:
+                            return state
+                remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    if sample is None:
-                        raise RuntimeError(f'No feedback from {topic}')
-                    raise RuntimeError(f'Stale feedback from {topic}: {source_age:.3f}s')
-                # Startup's wait=8 means wait for a FRESH sample, not merely
-                # any queued sample. Runtime reads keep wait=0 and fail closed.
+                    raise RuntimeError(f"No feedback from {topic}")
                 self.condition.wait(remaining)
 
     def close(self):

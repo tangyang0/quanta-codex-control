@@ -38,6 +38,27 @@ class TestOffline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(dict(start=[0] * 12, arm=1, parts=[["move", steps]]))
 
+    def test_joint_subscription_ignores_device_clock_and_bad_frames(self):
+        import threading
+        from types import SimpleNamespace
+        from robot_sdk.native_feedback import Feedback
+
+        topic = "/left_arm/joint_states"
+        stream = Feedback.__new__(Feedback)
+        stream.condition = threading.Condition()
+        stream.samples = {}
+        stream.error = None
+        stream.closed = True
+        frames = [dict(topic=topic, stamp=0, positions=[1.] * 6),
+                  dict(topic=topic, positions=[float("nan")] * 6),
+                  dict(topic=topic, positions=[])]
+        stream.process = SimpleNamespace(stdout=map(json.dumps, frames))
+        stream.receive()
+        self.assertEqual(stream.read(topic)["positions"], [1.] * 6)
+        stream.samples[topic] = (frames[0], -1.)
+        with self.assertRaisesRegex(RuntimeError, "No feedback"):
+            stream.read(topic)
+
     def test_order(self):
         c = settings.profile()
         names = c["arms"]["left"]["joint_names"][::-1]

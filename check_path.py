@@ -11,7 +11,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 
 
-def check(node, request_data, client=None):
+def check(node, request_data):
     states = []
     subscription = node.create_subscription(
         JointState, "/joint_states", states.append, qos_profile_sensor_data
@@ -36,11 +36,7 @@ def check(node, request_data, client=None):
                 f"{side.capitalize()} arm changed during path validation"
             )
 
-    endpoint = request_data.get("endpoint", "/check_state_validity")
-    batch_size = 6 if endpoint != "/check_state_validity" else 1
-    queries = []
-    if client is None:
-        client = node.create_client(GetStateValidity, endpoint)
+    client = node.create_client(GetStateValidity, "/check_state_validity")
     if not client.wait_for_service(timeout_sec=3):
         raise RuntimeError("MoveIt state validation is unavailable")
     request = GetStateValidity.Request()
@@ -52,65 +48,18 @@ def check(node, request_data, client=None):
             raise ValueError("Invalid path target")
         state = measured | dict(zip(left + right, target, strict=True))
         request.robot_state.joint_state.position = list(state.values())
-        queries.append((index, client.call_async(request)))
-        if len(queries) == batch_size or index == len(positions) - 1:
-            for sample, pending in queries:
-                if not pending.done():
-                    rclpy.spin_until_future_complete(node, pending, timeout_sec=2)
-                if not pending.done():
-                    raise RuntimeError(f"MoveIt timed out at sample {sample}")
-                result = pending.result()
-                if not result.valid:
-                    contacts = [
-                        (c.contact_body_1, c.contact_body_2) for c in result.contacts
-                    ]
-                    raise RuntimeError(
-                        f"Invalid robot state at sample {sample}: {contacts}"
-                    )
-            queries.clear()
+        pending = client.call_async(request)
+        rclpy.spin_until_future_complete(node, pending, timeout_sec=2)
+        if not pending.done():
+            raise RuntimeError(f"MoveIt timed out at sample {index}")
+        result = pending.result()
+        if not result.valid:
+            contacts = [(c.contact_body_1, c.contact_body_2) for c in result.contacts]
+            raise RuntimeError(f"Invalid robot state at sample {index}: {contacts}")
     return len(positions)
 
 
-def worker(endpoint):
-    from controller_manager_msgs.srv import ListControllers
-
-    rclpy.init()
-    node = rclpy.create_node("desktop_console_checks")
-    ctrl = node.create_client(ListControllers, "/controller_manager/list_controllers")
-    valid = node.create_client(GetStateValidity, endpoint)
-    try:
-        for line in sys.stdin:
-            data = json.loads(line)
-            try:
-                if data["kind"] == "controllers":
-                    if not ctrl.wait_for_service(timeout_sec=3):
-                        raise RuntimeError("控制器服务不可用")
-                    future = ctrl.call_async(ListControllers.Request())
-                    rclpy.spin_until_future_complete(node, future, timeout_sec=3)
-                    if not future.done():
-                        raise TimeoutError("控制器查询超时")
-                    result = [
-                        c.name
-                        for c in future.result().controller
-                        if c.state == "active"
-                    ]
-                elif data["kind"] == "path" and data["endpoint"] == endpoint:
-                    result = check(node, data, valid)
-                else:
-                    raise ValueError("检查请求无效")
-                reply = dict(result=result)
-            except Exception as exc:
-                reply = dict(error=str(exc))
-            print(json.dumps(dict(reply, seq=data["seq"])), flush=True)
-    finally:
-        node.destroy_node()
-        rclpy.shutdown()
-
-
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--worker":
-        worker(sys.argv[2])
-        sys.exit(0)
     data = json.load(sys.stdin)
     rclpy.init()
     node = rclpy.create_node("tare_replay_preflight")

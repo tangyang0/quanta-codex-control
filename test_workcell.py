@@ -1,30 +1,17 @@
 import json
 import shlex
 import unittest
-from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
-import workcell
 from client import encode
 from desktop_scale import DIGITS, decode
 from desktop_trial import trial_plan, lift_plan
 from planning import validate
 
-
-class ClearanceTest(unittest.TestCase):
-    def test_remove_only_fully_contained_obstacles(self):
-        from robot_sdk.model_service import distinct_boxes
-
-        table = [[0.38, 0, -0.038], [1.55, 1.6, 0.1]]
-        floor = [[0.44, 0.27, 0.006], [0.255, 0.2, 0.012]]
-        lip = [[0.44, 0.27, 0.0061], [0.255, 0.2, 0.012]]
-        scene = dict(floor=floor, table=table, duplicate=table, lip=lip)
-        self.assertEqual(distinct_boxes(scene), dict(table=table, lip=lip))
-        self.assertEqual(distinct_boxes(dict(floor=floor)), dict(floor=floor))
 
 class TrialTest(unittest.TestCase):
     def setUp(self):
@@ -63,34 +50,6 @@ class TrialTest(unittest.TestCase):
         encoded = json.loads(encode(plan, line))
         self.assertEqual(encoded["start"], self.q)
         self.assertEqual(encoded["token"], "b" * 24)
-
-    def test_nominal_desktop_assembly(self):
-        cfg = deepcopy(self.c)
-        cfg.update(device_sn="fixture")
-        fixture = {"device_sn": "fixture", "arms": {}}
-        for side, y in (("left", 0.290), ("right", -0.290)):
-            arm = {"base_xyz": [0.0, y, 0.1455], "base_rpy": [0.0, 0.0, 0.0]}
-            cfg["arms"][side].update(arm)
-            fixture["arms"][side] = arm | {"mount_xyz": [0.0, y, 0.030]}
-        with patch.object(Path, "read_text", return_value=json.dumps(fixture)):
-            self.assertEqual(workcell.geometry(cfg), fixture)
-            with self.assertRaises(ValueError):
-                workcell.geometry(cfg | {"device_sn": "other"})
-            cfg["arms"]["left"]["base_xyz"] = [0.0, 0.29, 0.03]
-            with self.assertRaises(RuntimeError):
-                workcell.geometry(cfg)
-
-    def test_no_preview_fallback(self):
-        self.assertEqual(workcell.endpoint(self.c), "/check_state_validity")
-        with patch.object(Path, "read_bytes", return_value=b"a"):
-            service = workcell.endpoint(self.c | {"desktop_workcell": True})
-        self.assertNotIn("preview", service)
-        with patch.object(Path, "read_bytes", return_value=b"b"):
-            self.assertNotEqual(
-                service, workcell.endpoint(self.c | {"desktop_workcell": True})
-            )
-        with self.assertRaises(ValueError):
-            workcell.audit(self.c, self.q, [])
 
     def test_scale(self):
         enc = {digit: [int(i) * 8 for i in bits] for bits, digit in DIGITS.items()}

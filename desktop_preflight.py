@@ -18,7 +18,6 @@ from PIL import Image
 from box import fk
 from robot_sdk.quanta_sdk import SDK
 from settings import ROOT, container, profile, verify_model
-from workcell import endpoint, geometry
 
 SIDES = ("left", "right")
 CAMERAS = ("front", *SIDES)
@@ -109,13 +108,6 @@ def inspect(c, photos, verbose=False):
         info = sdk.call("System", "GetStaticInfo", "xr.sdk.RobotStaticInfo")
         if not info.device_sn or info.device_sn != c["device_sn"]:
             raise RuntimeError("Desktop serial mismatch")
-        scene = geometry(c) if c.get("desktop_workcell") else None
-        spacing = (
-            assembly_spacing(ROOT / "config/desktop.local.urdf", scene)
-            if scene and scene.get("assembly_source")
-            and (ROOT / "config/desktop.local.urdf").is_file()
-            else None
-        )
         views = requested_views(photos, verbose)
         topics = c.get("camera_topics") or {}
         cmd = [
@@ -138,8 +130,7 @@ def inspect(c, photos, verbose=False):
                     "depth": "depth" in views,
                     "photos": photos,
                     "serial": info.device_sn,
-                    "endpoint": endpoint(c),
-                    "mounts": scene["arms"] if scene else None,
+                    "endpoint": "/check_state_validity",
                 }
             ),
             capture_output=True,
@@ -154,7 +145,6 @@ def inspect(c, photos, verbose=False):
         report = json.loads(result.stdout)
         report.update(
             version=info.software_version,
-            spacing_mm=spacing,
             requested_views=views,
             arms={},
         )
@@ -325,8 +315,6 @@ def main():
     print("底层电机诊断 [级别, 各电机错误码]", r["motors"])
     print("运动单元 [状态, 错误数]", r["units"])
     print("SDK 电机状态话题发布者数量", r["motor_publishers"])
-    if r.get("spacing_mm") is not None:
-        print(f"官方 URDF 标称装配匹配，标称间距 {r['spacing_mm']:.2f} mm")
     for side, (q, grip) in r["arms"].items():
         print(side, "rad", np.round(q, 5).tolist(), "夹爪", round(grip, 5))
     print(

@@ -168,17 +168,11 @@ def observe(cameras, photos, endpoint, *, depth):
         rclpy.shutdown()
 
 
-def model_feedback(xml, joints, mounts):
-    """Return FK and joint limits. The workcell service already checks collisions."""
+def model_feedback(xml, joints):
+    """Return FK and joint limits. MoveIt already checks collisions."""
     root = ET.fromstring(xml)
     if root.get("name") != "desktop_robot":
         raise ValueError("Unexpected planning model")
-    if mounts:
-        for side in ("left", "right"):
-            connector = root.find(f"joint[@name='{side}_arm_connector']/origin")
-            connector.set("xyz", " ".join(map(str, mounts[side]["mount_xyz"])))
-            connector.set("rpy", " ".join(map(str, mounts[side]["base_rpy"])))
-        xml = ET.tostring(root, encoding="unicode")
     required = {
         j.get("name")
         for j in root.findall("joint")
@@ -221,7 +215,7 @@ def main():
     tcp = yaml.safe_load((calibration / "gripper_tcp.yaml").read_text())
     if not request["serial"] or tcp["robot_sn"] != request["serial"]:
         raise RuntimeError("TCP calibration serial mismatch")
-    result = model_feedback(xml, joints, request["mounts"])
+    result = model_feedback(xml, joints)
     result.update(
         **health,
         frames=frames,

@@ -83,7 +83,8 @@ def output(cmd,**kwargs):
 def check(cmd,**kw):
     assert 'check' in cmd and json.loads(kw['input'])['positions']
     data=json.loads(kw['input'])
-    assert 'grips' not in data
+    assert 'grips' not in data and 'endpoint' not in data
+    assert '/check_state_validity' in cmd[-1]
     if 'J4_SCALE' in os.environ:
         record('audited_j4', data['positions'][0][3], data['positions'][-1][3])
     if 'AUDIT' in os.environ:
@@ -110,7 +111,7 @@ class Workflow(unittest.TestCase):
             "box.py",
             "check_path.py",
             "desktop_trial.py",
-            "workcell.py",
+            "motion_audit.py",
         ]:
             shutil.copy(settings.ROOT / f, self.root)
         shutil.copytree(
@@ -324,7 +325,7 @@ class Workflow(unittest.TestCase):
         (config / "desktop.local.json").write_text(
             json.dumps(dict(motion_enabled=True, desktop_workcell=True))
         )
-        (config / "workcell.local.json").write_text("{}")
+        # Legacy flags must have no effect, even without a scene file.
 
     def test_desktop_standard_grip(self):
         self.use_workcell()

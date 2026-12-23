@@ -11,7 +11,7 @@ Control Quanta wheeled and desktop dual-arm robots with Codex. Plan motions loca
 
 **新机器不要添加任何非必要的防御性检查。** 首次部署按下面的步骤做一次。日常直接执行任务，无需重复诊断、确认工位标记、检查全套相机或跑历史演练，也不要额外添加限速。已知 SDK 单独查询夹爪返回 Error 时，若 ROS 开度正常、设备接受指令，给出 WARNING 并继续。无需反复调用 `GetPosition`，也无需改订阅。
 
-**桌面版日常使用**。直接执行任务。只拍照用 `./desktop_check.sh --photos`，只读秤用 `./desktop_check.sh --scale`，均无需先跑综合预检。`--verbose` 只用于排查故障。已配置 `desktop_workcell` 的设备仍使用本机工位碰撞模型。见[执行流程](docs/desktop_workcell.md#与原轮式脚本的对应关系)。
+**桌面版日常使用**。直接执行任务。只拍照用 `./desktop_check.sh --photos`，只读秤用 `./desktop_check.sh --scale`，均无需先跑综合预检。`--verbose` 只用于排查故障。两种机型都调用标准 MoveIt 服务 `/check_state_validity`。见[执行流程](docs/desktop_workcell.md#与原轮式脚本的对应关系)。
 
 ## 旧机器更新
 
@@ -22,12 +22,7 @@ cd ~/quanta-codex-control
 git pull --ff-only
 ```
 
-**升级注意** 实机执行只使用命令行选定的机型。旧配置中的 `motion_enabled: false`、`motion.mode9: false`、`hostname` 以及计划里的 `reference_only`、`profile` 和令牌都不会阻止执行。不要依赖这些字段锁定设备。使用桌面工位服务的机器更新代码后，在机器人端重启一次该服务以载入新版模型。
-
-```bash
-./model_service.sh stop
-./model_service.sh start
-```
+**升级注意** 实机执行只使用命令行选定的机型。旧配置中的 `motion_enabled: false`、`motion.mode9: false`、`hostname` 以及计划里的 `reference_only`、`profile` 和令牌都不会阻止执行。不要依赖这些字段锁定设备。旧的 `desktop_workcell` 开关和工位文件不再参与碰撞检查。旧版专用服务若仍在运行，新代码不会连接它。
 
 ## 从任务经验开始
 
@@ -80,7 +75,7 @@ python3 -m venv .venv
 
 ## 3. 按需覆盖设备参数
 
-普通控制可以直接跳到第 4 步。桌面工位使用的安装修正与碰撞场景请保留，详见[桌面工位](docs/desktop_workcell.md)。
+普通控制可以直接跳到第 4 步。桌面模型不再由本项目修正安装间距或添加障碍物，详见[桌面工位](docs/desktop_workcell.md)。
 
 机器人端按机型读取 `config/desktop.local.json` 或 `config/wheeled.local.json`。本地文件只写要覆盖的字段。容器自动匹配成功就不用补写名称。手工指定时可参考下面的结构，名称换成实际值。
 
@@ -155,7 +150,7 @@ python3 -m venv .venv
 | SDK 单独查询夹爪状态出现 Error | 当前程序通过 ROS 读位置，通过 SDK SetPosition 写目标。ROS 正常时继续任务，禁止临时再加 SDK 查询关卡。 |
 | 日志出现 WARNING | 查看来源。附加诊断和日志读取失败只提示，不终止动作。 |
 | 出现 incomplete | 实际写入被拒绝或依赖的夹持结果无法确认。当前段未完成，不继续提盒。交互会话仍可接收下一段，单次命令返回非零。 |
-| No feedback 或 Stale feedback | 这是 ROS 订阅问题。检查对应话题、时钟及机器人端 logs/feedback.stderr.log。不要用零值代替实际位置。 |
+| No feedback | 关节订阅不比较消息头时间戳。检查对应话题、位置数据流和机器人端 logs/feedback.stderr.log。不要用零值代替实际位置。 |
 | SDK 拒绝控制、急停、轨迹碰撞或跟踪异常 | 检查对应故障。人员在场急停和程序保护各有作用。MoveIt 只能识别已建模的障碍。 |
 
 沿用称重程序的 200 Hz 插值、0.30 m/s 末端目标峰值、1.12 rad/s 关节规划速度、3.91 rad/s² 关节规划加速度、关节界限和设备保护。ROS 反馈由常驻订阅复用，200 Hz 指指令周期。两机型共享六轴模型和控制接口，桌面版尚未在目标设备上实测。
@@ -167,4 +162,4 @@ python3 -m venv .venv
 
 ### 桌面实机接入
 
-[桌面工位与实测记录](docs/desktop_workcell.md) 说明桌面专用碰撞模型、空载试动、读秤及三路录像。日常使用沿用上面的通用会话及命令。
+[桌面工位与实测记录](docs/desktop_workcell.md) 说明标准 MoveIt 服务、空载试动、读秤及三路录像。日常使用沿用上面的通用会话及命令。

@@ -8,7 +8,7 @@ from box import fk, solve
 from planning import path, vector
 from robot_sdk.quanta_sdk import SDK
 from settings import profile
-from workcell import audit
+from motion_audit import audit
 
 
 def lift_plan(c, start):

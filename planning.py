@@ -8,8 +8,6 @@ def feedback(key, d, c):
     side, kind = key.split("_")
     q = np.asarray(d["positions"], float)
     v = np.asarray(d.get("velocities", []))  # Not used for position control.
-    if q.shape != ((6,) if kind == "arm" else (1,)) or not np.isfinite(q).all():
-        raise ValueError("Invalid feedback " + key)
     if kind == "arm" and d.get("names"):
         order = [d["names"].index(n) for n in c["arms"][side]["joint_names"]]
         q = q[order]

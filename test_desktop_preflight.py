@@ -129,23 +129,21 @@ class DesktopPreflight(unittest.TestCase):
 
     def test_photos_without_sdk_model_or_calibration(self):
         cfg = self.c | {"camera_topics": {"front": "/image"}, "desktop_workcell": True}
-        with patch.object(dp, "SDK") as sdk, patch.object(dp, "geometry") as geo, \
+        with patch.object(dp, "SDK") as sdk, \
              patch.object(dp, "container", return_value="tools"), \
              patch.object(dp.subprocess, "check_output", return_value='{"front":"sample"}') as capture:
             self.assertEqual(dp.inspect(cfg, True), {"frames": {"front": "sample"}})
             sdk.assert_not_called()
-            geo.assert_not_called()
             self.assertEqual(json.loads(capture.call_args.kwargs["input"]), {"front": "/image"})
 
     def test_plain_status_needs_only_status(self):
-        with patch.object(dp,"SDK") as sdk, patch.object(dp,"geometry") as geo:
+        with patch.object(dp,"SDK") as sdk:
             sdk.return_value.call.return_value.json = json.dumps({
                 "safety": {"emergency_stop_active": False},
                 "execution": {"control_owner": "", "operation_mode": "idle"},
             })
             self.assertEqual(dp.inspect(self.c, False)["mode"], "idle")
             self.assertEqual(sdk.return_value.call.call_count, 1)
-            geo.assert_not_called()
 
     def test_host_before_sdk(self):
         with patch.object(dp, "SDK") as sdk, self.assertRaises(RuntimeError):
