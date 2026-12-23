@@ -2,6 +2,7 @@
 
 import json
 import re
+import shlex
 import subprocess
 from decimal import Decimal
 
@@ -54,12 +55,16 @@ def decode(samples):
 
 def main():
     c = profile(name="desktop")
-    if (
-        not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", c["ssh_alias"])
-        or c["containers"]["tools"] != "desktop-debug-1"
-    ):
-        raise ValueError("Unknown installation")
+    if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", c["ssh_alias"]):
+        raise ValueError("Invalid SSH alias")
     dx, dy = map(int, c.get("scale_offset_px", [0, 0]))
+    # Keep the original target as a fallback for older operator profiles.
+    command = shlex.join([
+        "docker", "exec", "-i", "--", c["containers"]["tools"] or "desktop-debug-1",
+        "bash", "-lc", 'source /opt/xr/bot/setup.bash && exec python3 - "$@"',
+        "scale", str(dx), str(dy),
+        c.get("camera_topics", {}).get("front", "/camera_head_front/color/image_raw/compressed"),
+    ])
     result = subprocess.check_output(
         [
             "ssh",
@@ -67,7 +72,7 @@ def main():
             "-oBatchMode=yes",
             "-oStrictHostKeyChecking=yes",
             c["ssh_alias"],
-            f"docker exec -i desktop-debug-1 bash -lc 'source /opt/xr/bot/setup.bash && exec python3 - {dx} {dy}'",
+            command,
         ],
         input=(ROOT / "robot_sdk/scale_samples.py").read_text(),
         text=True,

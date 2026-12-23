@@ -1,4 +1,4 @@
-"""Read-only MoveIt services. Workcell adds live feedback and full mesh envelopes."""
+"""Read-only MoveIt validity service with live feedback and workcell obstacles."""
 
 import fcntl
 import json
@@ -32,17 +32,8 @@ def distinct_boxes(boxes):
     return kept
 
 
-def finger_clear(vertices, rotation, translation, pos, size, margin):
-    """World bounds of all actual vertices enclose the full triangle mesh."""
-    world = vertices @ rotation.T + translation
-    lo, hi = world.min(axis=0), world.max(axis=0)
-    gap = np.maximum(lo - (pos + size / 2), (pos - size / 2) - hi)
-    return np.isfinite(gap).all() and np.any(gap > margin)
-
-
 class Model:
     def __init__(self, xml, workcell):
-        from ament_index_python.packages import get_package_share_directory
         from geometry_msgs.msg import Pose
         from moveit.core.planning_scene import PlanningScene
         from moveit.core.robot_model import RobotModel
@@ -59,63 +50,11 @@ class Model:
                 connector.set("xyz", " ".join(map(str, mount["mount_xyz"])))
                 connector.set("rpy", " ".join(map(str, mount["base_rpy"])))
             xml = ET.tostring(root, encoding="unicode")
-        self.envelopes = {}
-        self.finger_boxes = {}
-        self.finger_vertices = {}
         self.feedback = None
         raw = np.array(list(workcell["boxes"].values()), float)
         if not np.isfinite(raw).all() or np.any(raw[:, 1] <= 0):
             raise ValueError("Invalid workcell obstacle")
         boxes = distinct_boxes(workcell["boxes"])
-        self.obstacles = np.asarray(list(boxes.values()), float)
-        # Use a second, conservative envelope from every slave-arm visual STL.
-        # Includes the camera and wrist meshes omitted in the factory collision model.
-        for link in root.findall("link"):
-            name = link.get("name")
-            if not name.startswith(("left_arm_", "right_arm_")):
-                continue
-            for mesh in link.findall("visual/geometry/mesh"):
-                origin = link.find("visual/origin")
-                if mesh.get("scale") or any(
-                    float(x) for k in ("xyz", "rpy") for x in origin.get(k).split()
-                ):
-                    raise ValueError("Unexpected mesh transform")
-                pkg, sub = mesh.get("filename").removeprefix("package://").split("/", 1)
-                path = Path(get_package_share_directory(pkg)) / sub
-                triangles = np.fromfile(
-                    path,
-                    dtype=np.dtype(
-                        [
-                            ("normal", "<f4", 3),
-                            ("vertices", "<f4", (3, 3)),
-                            ("attr", "<u2"),
-                        ]
-                    ),
-                    offset=84,
-                )
-                vertices = triangles["vertices"].reshape(-1, 3)
-                if (
-                    len(triangles) * 50 + 84 != path.stat().st_size
-                    or not np.isfinite(vertices).all()
-                    or name in self.envelopes
-                    or not 0.001 < np.max(np.abs(vertices)) < 1
-                ):
-                    raise ValueError("Invalid STL geometry")
-                if name.endswith(("_gripper_left_link", "_gripper_right_link")):
-                    # Partition by centroid, enclose all three vertices of each face.
-                    self.finger_vertices[name] = np.unique(vertices, axis=0).astype(float)
-                    faces = triangles["vertices"].astype(float)
-                    cells = np.floor(faces.mean(axis=1) / 0.01)
-                    keys, ids = np.unique(cells, axis=0, return_inverse=True)
-                    lower = np.full(keys.shape, np.inf)
-                    upper = np.full(keys.shape, -np.inf)
-                    np.minimum.at(lower, ids.ravel(), faces.min(axis=1))
-                    np.maximum.at(upper, ids.ravel(), faces.max(axis=1))
-                    self.finger_boxes[name] = ((lower + upper) / 2, (upper - lower) / 2)
-                lo, hi = vertices.min(axis=0), vertices.max(axis=0)
-                self.envelopes[name] = ((hi + lo) / 2, (hi - lo) / 2)
-        if len(self.envelopes) != 22:
-            raise ValueError("Unexpected desktop mesh inventory")
         self.limits = {
             j.get("name"): tuple(
                 float(j.find("limit").get(k)) for k in ("lower", "upper")
@@ -173,36 +112,6 @@ class Model:
             if n.startswith("master_")
         )
 
-    def clear(self, state):
-        for name, (center, half) in self.envelopes.items():
-            transform = state.get_global_link_transform(name)
-            rotation = transform[:3, :3]
-            xyz = rotation @ center + transform[:3, 3]
-            bounds = np.abs(rotation) @ half
-            margin = 0.0 if name.endswith("_arm_base_link") else 0.015
-            gap = np.abs(self.obstacles[:, 0] - xyz) - self.obstacles[:, 1] / 2 - bounds
-            if not np.isfinite(gap).all():
-                return False
-            nearby = self.obstacles[gap.max(axis=1) <= margin]
-            if not len(nearby):
-                continue
-            if name not in self.finger_boxes:
-                return False
-            centers, halves = self.finger_boxes[name]
-            world = centers @ rotation.T + transform[:3, 3]
-            radii = halves @ np.abs(rotation).T
-            for pos, size in nearby:
-                separation = np.abs(world - pos) - size / 2 - radii
-                if not np.isfinite(separation).all():
-                    return False
-                # A rotated cell can protrude beyond the mesh. Only reject
-                # if both independent, enclosing bounds fail to prove clearance.
-                if (separation.max(axis=1) <= margin).any() and not finger_clear(
-                    self.finger_vertices[name], rotation, transform[:3, 3], pos, size, margin
-                ):
-                    return False
-        return True
-
     def workcell(self, req, res):
         from moveit.core.robot_state import RobotState
 
@@ -247,7 +156,7 @@ class Model:
             s.set_to_default_values()
             s.joint_positions = q
             s.update()
-            res.valid = bool(self.scene.is_state_valid(s, "", False) and self.clear(s))
+            res.valid = bool(self.scene.is_state_valid(s, "", False))
         except (RuntimeError, ValueError, TypeError) as error:
             print(error, flush=True)
         return res

@@ -36,7 +36,9 @@ def inspect_robot(c, full=False):
             for device in ("arm", "gripper"):
                 key = side + "_" + device
                 try:
-                    sub = JointStream(sdk, "/" + key + "/joint_states")
+                    sub = JointStream(
+                        sdk, "/" + key + "/joint_states", wait_initial=device == "arm"
+                    )
                     stack.callback(sub.close)
                     print(key, feedback(key, sub.read(wait=0.5), c)[0].tolist())
                 except (RuntimeError, ValueError, KeyError, grpc.RpcError) as exc:

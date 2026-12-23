@@ -65,7 +65,9 @@ python3 -m venv .venv
 .venv/bin/python doctor.py --robot --profile desktop
 ```
 
-这条只读命令不切控制模式。能看到 SDK 机型、急停和控制权状态、双臂与夹爪的 ROS 读数，以及 `/check_state_validity` 服务。只想识别机型可用 `doctor.py --identify`。想检查相机与已开启的回零服务才加 `--all`。运行任务不要求先通过诊断脚本。
+这条只读命令不切控制模式。能看到 SDK 机型、急停和控制权状态、双臂与夹爪的 ROS 读数，以及配置的 MoveIt 服务。只想识别机型可用 `doctor.py --identify`。想检查相机与已开启的回零服务才加 `--all`。运行任务不要求先通过诊断脚本。
+
+两款机型的控制会话都需要双臂关节控制器和安全控制器。单侧计划只要求该侧夹爪控制器，回零要求两侧。控制器和开度反馈是两回事。桌面工位碰撞模型仍需要双侧开度来确定实际几何，单纯写日志时则只读取已有的有效反馈。
 
 若程序提示 `Set containers.sdk` 或 `Set containers.tools`，用 `docker ps --format '{{.Names}}'` 查看当前容器，按下一步填入实际名称。配置留空时会自动匹配唯一的 `sdk_server` 和 `tools` 容器。
 

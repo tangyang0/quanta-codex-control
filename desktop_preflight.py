@@ -17,7 +17,7 @@ from PIL import Image
 
 from box import fk
 from robot_sdk.quanta_sdk import SDK
-from settings import ROOT, profile, verify_model
+from settings import ROOT, container, profile, verify_model
 from workcell import endpoint, geometry
 
 SIDES = ("left", "right")
@@ -58,7 +58,13 @@ def assembly_spacing(urdf, scene):
     return float(np.linalg.norm(mounts[0] - mounts[1]) * 1000)
 
 
-def inspect(c, photos):
+def requested_views(photos, verbose):
+    if verbose:
+        return [*CAMERAS, "depth"]
+    return list(CAMERAS) if photos else []
+
+
+def inspect(c, photos, verbose=False):
     if c.get("hostname") and socket.gethostname() != c["hostname"]:
         raise RuntimeError("Desktop hostname mismatch")
     with closing(SDK()) as sdk:
@@ -69,15 +75,17 @@ def inspect(c, photos):
         scene = geometry(c) if c.get("desktop_workcell") else None
         spacing = (
             assembly_spacing(ROOT / "config/desktop.local.urdf", scene)
-            if scene and scene.get("assembly_source")
+            if verbose and scene and scene.get("assembly_source")
             and (ROOT / "config/desktop.local.urdf").is_file()
             else None
         )
+        views = requested_views(photos, verbose)
+        topics = c.get("camera_topics") or {}
         cmd = [
             "docker",
             "exec",
             "-i",
-            c["containers"]["tools"],
+            container(c, "tools"),
             "bash",
             "-lc",
             'source /opt/xr/bot/setup.bash && exec python3 -c "$1"',
@@ -89,7 +97,8 @@ def inspect(c, photos):
             check=False,
             input=json.dumps(
                 {
-                    "cameras": {k: c["camera_topics"][k] for k in CAMERAS if c.get("camera_topics", {}).get(k)},
+                    "cameras": {k: topics[k] for k in CAMERAS if k in views and topics.get(k)},
+                    "depth": "depth" in views,
                     "photos": photos,
                     "serial": info.device_sn,
                     "endpoint": endpoint(c),
@@ -109,6 +118,7 @@ def inspect(c, photos):
         report.update(
             version=info.software_version,
             spacing_mm=spacing,
+            requested_views=views,
             enabled=c["motion_enabled"],
             arms={},
         )
@@ -156,7 +166,7 @@ def notices(r):
             notes.append(
                 f"{key} SDK 组件状态 error，底层电机诊断正常，属已知状态上报问题，不作为阻塞"
             )
-    for key in (*CAMERAS, "depth"):
+    for key in r.get("requested_views", (*CAMERAS, "depth")):
         if key not in r["frames"]:
             notes.append(key + " 相机无新鲜帧")
     return notes
@@ -247,12 +257,14 @@ def main():
     args = parser.parse_args()
     c = profile(name="desktop")
     if args.robot:
-        print(json.dumps(inspect(c, args.photos), allow_nan=False))
+        print(json.dumps(inspect(c, args.photos, args.verbose), allow_nan=False))
         return 0
     host = c["ssh_alias"]
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9._-]*", host):
         parser.error("Invalid SSH alias")
     cmd = "cd ~/quanta-codex-control && exec .venv/bin/python desktop_preflight.py --robot"
+    if args.verbose:
+        cmd += " --verbose"
     if args.photos:
         cmd += " --photos"
     output = subprocess.check_output(
@@ -294,8 +306,6 @@ def main():
             r["controllers"].get(c["controllers"]["safety"]),
         )
     print("工位综合检查", r["service"])
-    if r["head_flag"] != 1:
-        print("视觉定位待核验，不能按图抓取。")
     print("机器人运动开关", r["enabled"])
     if args.photos:
         print("现场单帧", save_photos(r["frames"]))

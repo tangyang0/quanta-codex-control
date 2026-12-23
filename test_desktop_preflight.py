@@ -20,7 +20,6 @@ class DesktopPreflight(unittest.TestCase):
             "tool_xyz": self.c["arms"]["left"]["tool_xyz"],
             "enabled": True,
             "service": True,
-            "head_flag": 1,
             "mode": "idle",
             "estop": False,
             "occupied": False,
@@ -103,7 +102,7 @@ class DesktopPreflight(unittest.TestCase):
 
     def test_separate_vision_from_joint_trial(self):
         cfg = self.c
-        report = self.report | {"head_flag": 0, "enabled": False}
+        report = self.report | {"frames": {}, "enabled": False}
         self.assertEqual(dp.blockers(cfg, report), [])
         self.assertTrue(dp.blockers(cfg, report | {"service": False}))
 
@@ -115,6 +114,18 @@ class DesktopPreflight(unittest.TestCase):
         report = self.report | {"frames": {}}
         self.assertFalse(dp.blockers(self.c | {"hostname": "operator"}, report))
         self.assertIn("front 相机无新鲜帧", dp.notices(report))
+
+    def test_only_requested_views_are_reported(self):
+        for photos, verbose, expected in (
+            (False, False, []),
+            (True, False, ["front", "left", "right"]),
+            (False, True, ["front", "left", "right", "depth"]),
+            (True, True, ["front", "left", "right", "depth"]),
+        ):
+            views = dp.requested_views(photos, verbose)
+            self.assertEqual(views, expected)
+            report = self.report | {"frames": {}, "requested_views": views}
+            self.assertEqual(dp.notices(report), [f"{k} 相机无新鲜帧" for k in expected])
 
     def test_host_before_sdk(self):
         with patch.object(dp, "SDK") as sdk, self.assertRaises(RuntimeError):

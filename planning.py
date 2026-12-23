@@ -73,6 +73,44 @@ def ticks(dt):
     return int(np.ceil(dt * HZ - 1e-9))
 
 
+def vertical_delta(start, end, arm):
+    return float(fk(end, arm)[0][2] - fk(start, arm)[0][2])
+
+
+def trim_path(measured, steps, arm, motion, held=None):
+    """Vertical fine move: separate the measured start from the held setpoint.
+
+    Return (commands, additional positions for collision checking). The latter
+    connect feedback to the existing setpoint and must never be sent to the SDK.
+    Never extrapolate past the requested target to make up a tracking error.
+    """
+    speed, goal = steps[0][0], steps[-1][1]
+    direction = np.sign(vertical_delta(measured, goal, arm))
+    origin = measured if held is None else held
+    bridge = ()
+    if held is not None:
+        if np.max(np.abs(held - measured)) > 0.018:
+            raise ValueError("Previous setpoint no longer matches arm feedback")
+        bridge = path(measured, [[speed, held]], arm, motion)
+    commands = path(origin, steps, arm, motion)
+    heights = np.array([fk(row, arm)[0][2] for row in commands])
+    if (heights[-1] - heights[0]) * direction <= 0 or np.any(
+        np.diff(heights) * direction < -1e-9
+    ):
+        raise ValueError("Vertical trim would reverse the commanded direction")
+    return commands, bridge
+
+
+def trim_progress(start, goal, observed, arm):
+    """Signed motion and final error in metres, with no position correction."""
+    z0, z1, z = (fk(q, arm)[0][2] for q in (start, goal, observed))
+    requested = z1 - z0
+    actual = z - z0
+    # A joint-space tolerance may exceed the entire requested fine move.
+    ok = requested * actual > 0 and abs(z - z1) <= abs(requested) / 2
+    return float(requested), float(actual), bool(ok)
+
+
 def path(q, steps, bounds, motion=None):
     lower, upper = (vector(bounds[k], 6) for k in ("lower", "upper"))
     if np.any(lower >= upper):

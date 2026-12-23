@@ -6,10 +6,15 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import time
 from contextlib import ExitStack
 from pathlib import Path
 from select import select
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from settings import ROOT, container, profile
 
 VIEWS = ("front", "left", "right")
 
@@ -19,27 +24,26 @@ def main():
     parser.add_argument("name")
     parser.add_argument("--limit", type=int, default=1200)
     args = parser.parse_args()
-    if not args.name.replace("-", "").isalnum() or not 3 <= args.limit <= 3600:
+    if not args.name.replace("-", "").replace("_", "").isalnum() or args.limit < 3:
         raise ValueError("Bad name or maximum duration")
-    root = Path(__file__).resolve().parents[1]
-    c = json.loads((root / "config/desktop.local.json").read_text())
-    if socket.gethostname() != c["hostname"]:
+    c = profile(name="desktop")
+    if c.get("hostname") and socket.gethostname() != c["hostname"]:
         raise RuntimeError("Wrong host")
-    out = root / "runs" / args.name
-    out.mkdir(parents=True, mode=0o700)
     command = [
         "docker",
         "exec",
         "-i",
-        c["containers"]["tools"],
+        container(c, "tools"),
         "bash",
         "-lc",
         'source /opt/xr/bot/setup.bash >/dev/null && exec python3 -u -c "$@"',
         "record",
-        (root / "recording/subscribe.py").read_text(),
+        (ROOT / "recording/subscribe.py").read_text(),
         str(args.limit),
         *[c["camera_topics"][k] for k in VIEWS],
     ]
+    out = ROOT / "runs" / args.name
+    out.mkdir(parents=True, mode=0o700)
     recent = {}
     ready = False
     start = time.monotonic()

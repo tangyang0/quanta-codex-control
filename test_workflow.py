@@ -51,6 +51,9 @@ def call(self,service,method,output,request=None,timeout=None):
         else:
             record(method,side,request.positions[0])
             pos[side+'_arm']=list(request.positions)
+            if 'J4_SCALE' in os.environ:
+                record('j4', request.positions[3])
+                pos[side+'_arm'][3] *= float(os.environ['J4_SCALE'])
     elif method not in ('SetWorkMode','SetManipulatorControlMode'):
         raise AssertionError(method)
     return self.message(output,is_success=True)
@@ -73,7 +76,8 @@ def output(cmd,**kwargs):
     if cmd[1]=='ps':return 'desk-sdk_server-1\\ndesk-tools-1\\n'
     if 'list_controllers' in cmd[-1]:
         return '\\n'.join(x+'_controller active' for x in
-           ['left_arm_joint','right_arm_joint','left_gripper','right_gripper','safety'])
+           ['left_arm_joint','right_arm_joint','left_gripper','right_gripper','safety']
+           if x != os.getenv('INACTIVE'))
     if 'service list' in cmd[-1]:return '/check_state_validity\\n'
     raise AssertionError(cmd)
 def check(cmd,**kw):
@@ -83,6 +87,8 @@ def check(cmd,**kw):
         assert data['endpoint'].startswith('/quanta_desktop/workcell_')
         assert len(data['positions'])==len(data['grips'])
         record('workcell',data['grips'][-1][1])
+        if 'J4_SCALE' in os.environ:
+            record('audited_j4', data['positions'][0][3], data['positions'][-1][3])
     record('MoveIt')
     if os.getenv('COLLISION')=='1':raise RuntimeError('collision')
 subprocess.check_output=output
@@ -152,6 +158,56 @@ class Workflow(unittest.TestCase):
     def test_required_gripper_feedback_not_optional(self):
         r, calls = self.invoke("--grip", "right", "0.2", MISSING_STREAM="right_gripper")
         self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("SetPosition", calls)
+
+    def test_unused_gripper_controller_does_not_block_one_hand(self):
+        for profile, model in (("desktop", "3"), ("wheeled", "2")):
+            with self.subTest(profile=profile):
+                (self.root / f"config/{profile}.local.json").write_text(
+                    '{"motion_enabled":true}'
+                )
+                r, _ = self.invoke("--grip", "left", "0.2", profile=profile,
+                                   MODEL=model, INACTIVE="right_gripper")
+                self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                self.assertNotIn("Refreshing SDK", r.stdout)
+                self.assertIn(" end grip", r.stdout)
+
+    def test_relevant_controllers_still_required(self):
+        for controller in ("left_gripper", "safety", "right_arm_joint"):
+            with self.subTest(controller=controller):
+                r, calls = self.invoke("--grip", "left", "0.2", INACTIVE=controller)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(controller + "_controller", r.stderr)
+                self.assertNotIn("SetPosition", calls)
+
+    def test_switching_hands_checks_the_new_controller(self):
+        for side in ("left", "right"):
+            plan = dict(
+                name=side,
+                profile="desktop",
+                arm=int(side == "right"),
+                start=[0, .01, -.02, 0, 0, 0] * 2,
+                parts=[["open", .2]],
+            )
+            (self.root / f"{side}.json").write_text(json.dumps(plan))
+        r, calls = self.invoke(stdin="left.json\nright.json\n", INACTIVE="right_gripper")
+        self.assertIn(" end left", r.stdout)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("right_gripper_controller", r.stderr)
+        self.assertNotIn("SetPosition right", calls)
+
+    def test_homing_requires_both_gripper_controllers(self):
+        (self.root / "config/wheeled.local.json").write_text('{"motion_enabled":true}')
+        plan = dict(
+            name="finish", profile="wheeled", arm=0,
+            start=[0, .01, -.02, 0, 0, 0] * 2,
+            parts=[["close", .01], ["home", 0]],
+        )
+        (self.root / "finish.json").write_text(json.dumps(plan))
+        r, calls = self.invoke("--plan", "finish.json", profile="wheeled", MODEL="2",
+                               INACTIVE="right_gripper")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("right_gripper_controller", r.stderr)
         self.assertNotIn("SetPosition", calls)
 
     def test_workcell_uses_both_gripper_poses(self):
@@ -270,6 +326,56 @@ class Workflow(unittest.TestCase):
         self.assertIn("workcell 0.2", calls)
         self.assertIn("SetPosition right", calls)
         self.assertNotIn("SDK getter", calls)
+
+    def write_trim(self, name, angle, pinch=False):
+        self.use_workcell()
+        config = self.root / "config/desktop.local.json"
+        c = json.loads(config.read_text())
+        c["arms"] = {"left": {"base_xyz": [0, .29, .1455], "base_rpy": [0, 0, 0]}}
+        config.write_text(json.dumps(c))
+        parts = [["trim", [[.01, [0, .01, -.02, angle, 0, 0]]]]]
+        if pinch:
+            parts.append(["pinch", 0.0])
+        plan = dict(name=name, profile="desktop", arm=0,
+                    start=[0, .01, -.02, 0, 0, 0] * 2, parts=parts)
+        (self.root / (name + ".json")).write_text(json.dumps(plan))
+
+    def test_wrong_way_or_stalled_trim_cannot_trigger_pinch(self):
+        self.write_trim("down", .005, pinch=True)
+        for scale in ("-1", "0"):
+            with self.subTest(scale=scale):
+                r, calls = self.invoke("--plan", "down.json", J4_SCALE=scale)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("trim_delta_mm", r.stdout)
+                self.assertIn("incomplete down trim", r.stdout)
+                self.assertNotIn(" end down", r.stdout)
+                self.assertNotIn("SetPosition ", calls)
+
+    def test_trim_chain_keeps_reference_and_audits_measured_start(self):
+        self.write_trim("down", .004)
+        self.write_trim("again", .008)
+        r, calls = self.invoke(stdin="down.json\nagain.json\nexit\n", J4_SCALE="0.8")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn(" end again", r.stdout)
+        sent = [float(l.split()[1]) for l in calls.splitlines() if l.startswith("j4 ")]
+        self.assertTrue(np.all(np.diff(sent) >= -1e-9))
+        self.assertAlmostEqual(sent[-1], .008)
+        audited = [l.split() for l in calls.splitlines() if l.startswith("audited_j4 ")]
+        self.assertEqual(len(audited), 2)
+        self.assertAlmostEqual(float(audited[-1][1]), .0032)
+        self.assertAlmostEqual(float(audited[-1][2]), .008)
+
+    def test_trim_does_not_reverse_when_start_has_crossed_goal(self):
+        self.write_trim("drift", -.001, pinch=True)
+        path = self.root / "drift.json"
+        plan = json.loads(path.read_text())
+        plan["start"][3] = -.002
+        path.write_text(json.dumps(plan))
+        r, calls = self.invoke("--plan", path.name)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("incomplete drift trim", r.stdout)
+        self.assertNotIn("SetJointPositions", calls)
+        self.assertNotIn("SetPosition", calls)
 
     def test_desktop_open_uses_live_start(self):
         self.use_workcell()

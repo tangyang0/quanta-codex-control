@@ -51,7 +51,7 @@ def vendor_home(source, stopping, sdk):
         raise RuntimeError("Vendor mode 9 homing did not confirm completion")
 
 
-from planning import validate, path, feedback
+from planning import validate, path, feedback, trim_path, trim_progress, vertical_delta
 from settings import (
     container,
     profile,
@@ -134,19 +134,19 @@ with ExitStack() as e:
         subs[k] = JointStream(sdk, f"/{k}/joint_states", wait_initial=k.endswith("_arm"))
         e.callback(subs[k].close)
 
-    def state(k):
-        d = subs[k].read(wait=0.15)
+    def state(k, *, wait=0.15):
+        d = subs[k].read(wait=wait)
         return feedback(k, d, cfg)
 
     def safe():
         return np.r_[state("left_arm")[0], state("right_arm")[0]]
 
-    def gaps():
-        return np.array([state(k + "_gripper")[0][0] for k in ("left", "right")])
+    def gaps(*, wait=0.15):
+        return np.array([state(k + "_gripper", wait=wait)[0][0] for k in ("left", "right")])
 
     def logged_gaps():
         try:
-            return gaps().tolist()
+            return gaps(wait=0).tolist()
         except (RuntimeError, ValueError, KeyError, grpc.RpcError) as exc:
             log("WARNING", "gripper telemetry:", exc)
             return None
@@ -220,17 +220,12 @@ with ExitStack() as e:
             if (fields := line.split()) and fields[-1] == "active"
         }
 
-    def required_controllers():
-        return {
-            cfg["controllers"][key]
-            for key in (
-                "left_arm_joint",
-                "right_arm_joint",
-                "left_gripper",
-                "right_gripper",
-                "safety",
-            )
-        }
+    def required_controllers(grippers=()):
+        keys = ("left_arm_joint", "right_arm_joint", "safety", *grippers)
+        names = {cfg["controllers"].get(key) for key in keys}
+        if len(names) != len(keys) or not all(names):
+            raise ValueError("Invalid controller mapping")
+        return names
 
     def prepare_joint_control():
         motion_mode = (
@@ -239,17 +234,17 @@ with ExitStack() as e:
             "xr.sdk.ManipulatorControlModeParam",
         )
         required = required_controllers()
-        if len(required) != 5 or not all(required):
-            raise ValueError("Invalid controller mapping")
         mode("System", "SetWorkMode", "xr.sdk.RobotModeParam", 3)
         mode(*motion_mode, 1)
-        missing = required - active_controllers()
+        active = active_controllers()
+        missing = required - active
         if missing:
             # Homing can leave the SDK mode cached after ROS controllers go idle.
             print("Refreshing SDK joint mode after controller idle", flush=True)
             mode(*motion_mode, 0)
             mode(*motion_mode, 1)
-            missing = required - active_controllers()
+            active = active_controllers()
+            missing = required - active
         if missing:
             raise RuntimeError(
                 f'Controllers still inactive after SDK mode refresh: {", ".join(sorted(missing))}'
@@ -260,10 +255,11 @@ with ExitStack() as e:
             or d["execution"]["operation_mode"] != "sdk"
         ):
             raise RuntimeError("SDK mode unavailable")
+        return active
 
     if stopping.is_set():
         raise RuntimeError("Disconnected")
-    prepare_joint_control()
+    active = prepare_joint_control()
 
     def command(q, *, hold=False):
         if stopping.is_set() and not hold:
@@ -358,7 +354,7 @@ with ExitStack() as e:
                 sdk.message("xr.sdk.GripperPosition", position=float(x)),
             )
 
-        actuate(send, check, travel=travel)
+        actuate(send, check, travel=travel, console=standby)
         a = state(key)[0][0]
         log("gap", a)
         if v > g and abs(a - v) > 0.04:
@@ -367,15 +363,31 @@ with ExitStack() as e:
             raise RuntimeError("close incomplete")
         return a
 
+    # An in-session command reference only. Feedback remains the authority
+    # for planning, collision checking, tracking, and completion.
+    held = None
+
     def execute(plan):
-        global sl, side, j
+        global sl, side, j, held
         j = plan["arm"]
         sl = slice(6 * j, 6 * j + 6)
         side = ["Left", "Right"][j]
+        # Homing uses both hands. A single-hand command does not need
+        # the opposite gripper controller. Both arm controllers stay active.
+        if any(name == "home" for name, _ in plan["parts"]):
+            grippers = ("left_gripper", "right_gripper")
+        else:
+            grippers = (side.lower() + "_gripper",)
+        needed = required_controllers(grippers)
+        if not needed <= active:
+            missing = needed - active_controllers()
+            if missing:
+                raise RuntimeError(f"Controllers inactive: {', '.join(sorted(missing))}")
         start = safe()
         if max(abs(start - plan["start"])) >= 0.035:
             raise RuntimeError("Arm position differs from planned start")
         q = start[sl]
+        arm = cfg["arms"][side.lower()]
         desktop = cfg.get("desktop_workcell", False)
         gripper = gaps() if desktop else None
         initial_grip = gripper.copy() if desktop else None
@@ -383,11 +395,30 @@ with ExitStack() as e:
         audit = [start.tolist()] if desktop else []
         parts = []
         seen = set()
-        for name, steps in plan["parts"]:
+        trim_deltas = {}
+        for index, (name, steps) in enumerate(plan["parts"]):
             if name == "home":
                 container(cfg, "client")
             if isinstance(steps, list):
-                p = path(q, steps, cfg["arms"][side.lower()], cfg["motion"])
+                if desktop and name in ("trim", "air_probe"):
+                    previous = None
+                    if not index and held is not None and held[0] == j:
+                        previous = held[1]
+                    planned_start = q if index else plan["start"][sl]
+                    trim_deltas[index] = vertical_delta(planned_start, steps[-1][1], arm)
+                    try:
+                        p, bridge = trim_path(q, steps, arm, cfg["motion"], previous)
+                    except ValueError as exc:
+                        log("WARNING", name, str(exc))
+                        log("incomplete", plan["name"], name)
+                        return False
+                    for sample in bridge:
+                        row = start.copy()
+                        row[sl] = sample
+                        audit.append(row.tolist())
+                        grip_audit.append(gripper.tolist())
+                else:
+                    p = path(q, steps, arm, cfg["motion"])
                 q = p[-1]
                 a = np.tile(start, (len(p), 1))
                 a[:, sl] = p
@@ -456,7 +487,7 @@ with ExitStack() as e:
                 "Arm moved during path validation or emergency stop active"
             )
         log("begin", plan["name"], start.tolist())
-        for name, p in parts:
+        for index, (name, p) in enumerate(parts):
             log("action", name)
             if name == "home":
                 if max(abs(safe())) >= 0.44:
@@ -465,18 +496,47 @@ with ExitStack() as e:
                 log("home_confirmed", safe().tolist())
                 return True
             if isinstance(p, np.ndarray):
-                if max(abs(safe() - p[0, 1:])) > 0.036:
+                measured = safe()
+                if max(abs(measured - p[0, 1:])) > 0.036:
                     raise RuntimeError("start deviation")
+                fine = index in trim_deltas
+                goal = p[-1, 1:]
+                if fine:
+                    # A valid joint tolerance can still span an entire fine
+                    # adjustment. Don't chase a goal that feedback crossed.
+                    reference = p[0, 1:][sl]
+                    if any(trim_deltas[index] * vertical_delta(q0, goal[sl], arm) <= 0
+                           for q0 in (measured[sl], reference)):
+                        log("WARNING", name, "Feedback already at or past target height")
+                        log("incomplete", plan["name"], name)
+                        return False
+                    log("trim_reference", measured[sl].tolist(),
+                        reference.tolist(), goal[sl].tolist())
                 play(p)
-                for _ in range(50):
-                    if max(abs(safe() - p[-1, 1:])) < 0.018:
-                        break
-                    command(p[-1, 1:])
-                    time.sleep(PERIOD)
-                if max(abs(safe() - p[-1, 1:])) > 0.032:
+                if fine:
+                    # Observe after the servo delay without pushing past the goal.
+                    if stopping.wait(0.2):
+                        raise RuntimeError("Execution interrupted")
+                    sess.check()
+                else:
+                    for _ in range(50):
+                        if max(abs(safe() - goal)) < 0.018:
+                            break
+                        command(goal)
+                        time.sleep(PERIOD)
+                actual = safe()
+                if max(abs(actual - goal)) > 0.032:
                     raise RuntimeError("endpoint")
-                log("pose", name, safe().tolist(), logged_gaps())
+                held = (j, goal[sl].copy())
+                log("pose", name, actual.tolist(), logged_gaps())
+                if fine:
+                    dz, observed, reached = trim_progress(measured[sl], goal[sl], actual[sl], arm)
+                    log("trim_delta_mm", dz * 1000, observed * 1000)
+                    if not reached:
+                        log("incomplete", plan["name"], name)
+                        return False
             else:
+                held = None
                 try:
                     a = grip(p)
                     if name == "clamp" and not 0.025 < a < 0.115:
@@ -517,7 +577,8 @@ with ExitStack() as e:
             # emergency stop after the complete path audit on every command.
             if control_config_changed():
                 raise RuntimeError("Configuration changed")
-            if not required_controllers() <= active_controllers():
+            active = active_controllers()
+            if not required_controllers() <= active:
                 raise RuntimeError("Controllers inactive")
             continue
         plan = json.loads(line)

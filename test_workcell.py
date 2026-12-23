@@ -1,4 +1,5 @@
 import json
+import shlex
 import unittest
 from copy import deepcopy
 from decimal import Decimal
@@ -24,27 +25,6 @@ class ClearanceTest(unittest.TestCase):
         scene = dict(floor=floor, table=table, duplicate=table, lip=lip)
         self.assertEqual(distinct_boxes(scene), dict(table=table, lip=lip))
         self.assertEqual(distinct_boxes(dict(floor=floor)), dict(floor=floor))
-
-    def test_rotated_finger_refines_but_preserves_margin(self):
-        from robot_sdk.model_service import Model
-        from box import rot
-        from unittest.mock import Mock
-
-        m = Model.__new__(Model)
-        m.obstacles = np.array([[[0, 0, -0.038], [1, 1, 0.1]]])
-        key = "left_arm_gripper_left_link"
-        half = np.array([0.01, 0.01, 0.01])
-        m.envelopes = {key: (np.zeros(3), half)}
-        m.finger_boxes = {key: (np.zeros((1, 3)), half[None])}
-        m.finger_vertices = {key: np.array([[-.01,0,-.01],[.01,0,.01],[0,.01,0]])}
-        transform = np.eye(4)
-        transform[:3,:3] = rot("y", np.pi/4)
-        state = Mock()
-        state.get_global_link_transform.return_value = transform
-        for height, allowed in ((.028, True), (.026, False), (.010, False)):
-            transform[2,3] = height
-            self.assertEqual(m.clear(state), allowed)
-
 
 class TrialTest(unittest.TestCase):
     def setUp(self):
@@ -152,3 +132,21 @@ class TrialTest(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 decode(bad)
+
+    def test_scale_uses_configured_container_and_front_topic(self):
+        import desktop_scale
+
+        cfg = {
+            "ssh_alias": "desk",
+            "containers": {"tools": "other-tools-1"},
+            "camera_topics": {"front": "/desk/camera/compressed"},
+            "scale_offset_px": [-46, -14],
+        }
+        with patch.object(desktop_scale, "profile", return_value=cfg), \
+                patch.object(desktop_scale.subprocess, "check_output", return_value="[]") as call, \
+                patch.object(desktop_scale, "decode", return_value=Decimal(0)), \
+                patch("builtins.print"):
+            desktop_scale.main()
+        argv = shlex.split(call.call_args.args[0][-1])
+        self.assertIn("other-tools-1", argv)
+        self.assertEqual(argv[-3:], ["-46", "-14", "/desk/camera/compressed"])

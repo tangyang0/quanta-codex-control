@@ -30,7 +30,7 @@ def read_service(node, service, name, request):
     return future.result() if future.done() else None
 
 
-def observe(cameras, photos, endpoint):
+def observe(cameras, photos, endpoint, *, depth):
     rclpy.init()
     node = rclpy.create_node("quanta_desktop_read_only")
     frames = {}
@@ -97,12 +97,13 @@ def observe(cameras, photos, endpoint):
                 lambda msg, k=key: receive(k, msg),
                 qos_profile_sensor_data,
             )
-        node.create_subscription(
-            Image,
-            "/camera_head_front/depth/image_raw",
-            lambda msg: receive("depth", msg),
-            qos_profile_sensor_data,
-        )
+        if depth:
+            node.create_subscription(
+                Image,
+                "/camera_head_front/depth/image_raw",
+                lambda msg: receive("depth", msg),
+                qos_profile_sensor_data,
+            )
         node.create_subscription(
             String,
             "/planning_robot_description",
@@ -120,7 +121,7 @@ def observe(cameras, photos, endpoint):
             rclpy.spin_once(node, timeout_sec=0.1)
             if (
                 len(samples) == 2
-                and len(frames) == len(cameras) + 1
+                and len(frames) == len(cameras) + int(depth)
                 and len(motors) == 4
                 and len(states_seen) == 4
             ):
@@ -213,27 +214,19 @@ def model_feedback(xml, joints, mounts):
 def main():
     request = json.load(sys.stdin)
     health, frames, service, controllers, xml, joints = observe(
-        request["cameras"], request["photos"], request["endpoint"]
+        request["cameras"], request["photos"], request["endpoint"],
+        depth=request.get("depth", True),
     )
     calibration = Path("/opt/xr/config/calibration")
     tcp = yaml.safe_load((calibration / "gripper_tcp.yaml").read_text())
     if not request["serial"] or tcp["robot_sn"] != request["serial"]:
         raise RuntimeError("TCP calibration serial mismatch")
-    # Camera calibration is optional for joint diagnostics.
-    try:
-        external = yaml.safe_load(
-            (calibration / tcp["robot_sn"] / "external_params.yaml").read_text()
-        )
-        head_flag = external["topic list"]["head_front_RGBD_camera"]["calibration_flag"]
-    except (OSError, KeyError, TypeError, yaml.YAMLError):
-        head_flag = None
     result = model_feedback(xml, joints, request["mounts"])
     result.update(
         **health,
         frames=frames,
         service=service,
         controllers=controllers,
-        head_flag=head_flag,
         tool_xyz=[tcp["tcp_offset"][axis] for axis in "xyz"],
     )
     print(json.dumps(result, allow_nan=False))

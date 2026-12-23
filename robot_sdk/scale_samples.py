@@ -50,7 +50,8 @@ def main():
     rclpy.init()
     node = rclpy.create_node("quanta_display_observer")
     data = []
-    offset = tuple(map(int, sys.argv[1:])) or (0, 0)
+    offset = tuple(map(int, sys.argv[1:3])) or (0, 0)
+    topic = sys.argv[3] if len(sys.argv) > 3 else "/camera_head_front/color/image_raw/compressed"
 
     def receive(msg):
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
@@ -62,7 +63,7 @@ def main():
 
     node.create_subscription(
         CompressedImage,
-        "/camera_head_front/color/image_raw/compressed",
+        topic,
         receive,
         qos_profile_sensor_data,
     )
