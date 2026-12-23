@@ -221,7 +221,7 @@ class Model:
         ):
             return res
         q = dict(zip(js.name, js.position))
-        # Closed feedback observed down to -0.001717 rad on this station.
+        # Closed feedback observed down to -0.0020981 rad on this station.
         # Map only measured near-zero undershoot to the closed mesh pose.
         if self.feedback is not None:
             live = dict(zip(self.feedback.name, self.feedback.position))
@@ -230,8 +230,8 @@ class Model:
                 # consecutive measurements of the same closed jaws.
                 observed = live.get(key, math.inf)
                 if (
-                    -0.002 <= q[key] < 0
-                    and -0.002 <= observed <= 0.0002
+                    -0.00210 <= q[key] < 0
+                    and -0.00210 <= observed <= 0.0002
                     and abs(q[key] - observed) <= 0.000382
                 ):
                     q[key] = 0.0
