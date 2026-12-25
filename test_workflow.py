@@ -105,6 +105,8 @@ class Workflow(unittest.TestCase):
         self.root = Path(tmp.name)
         for f in [
             "settings.py",
+            "experience.py",
+            "experience_context.py",
             "client.py",
             "motion_defaults.py",
             "planning.py",
@@ -297,6 +299,31 @@ class Workflow(unittest.TestCase):
         self.assertAlmostEqual(max(q), np.deg2rad(2), places=5)
         self.assertAlmostEqual(q[-1], 0, places=5)
 
+    def test_inferred_scene_in_live_receipt(self):
+        obs = dict(layout=[[1, 2], [3, 4], [5, 6]], containers="three", calibration="v1")
+        result, _ = self.invoke("--task-description", "铝颗粒称量", "--observation",
+                                json.dumps(obs), "--grip", "left", "0.2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        case = json.loads(next((self.root / "runs/experience").glob("*.json")).read_text())
+        self.assertEqual(case["task"], "weigh")
+        self.assertTrue(case["setup"].startswith("setup-"))
+        self.assertTrue(case["scene"].startswith("scene-"))
+        self.assertNotIn("device", case)
+
+    def test_live_receipt_and_lookup(self):
+        cfg = self.root / "config/desktop.local.json"
+        cfg.write_text(json.dumps(dict(device_id="202", setup="workcell", scene="a")))
+        for _ in range(2):
+            result, _ = self.invoke("--task", "sort", "--grip", "left", "0.2")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"exact_count": 1', result.stdout)
+        cases = [json.loads(p.read_text()) for p in (self.root / "runs/experience").glob("*.json")]
+        self.assertEqual(len(cases), 2)
+        for c in cases:
+            self.assertNotIn("device", c)
+            self.assertEqual((c["profile"], c["task"], c["outcome"]), ("desktop", "sort", "completed"))
+            self.assertTrue(c["facts"]["gaps"])
+
     def test_refusal_keeps_interactive_session(self):
         (self.root / "p.json").write_text(
             json.dumps(
@@ -318,6 +345,7 @@ class Workflow(unittest.TestCase):
         self.assertIn("incomplete load", r.stdout)
         self.assertEqual(r.stdout.count(" ready "), 2)
         self.assertNotIn(" end load", r.stdout)
+        self.assertIn('"outcome": "partial"', r.stdout)
         self.assertNotIn("SetJointPositions", calls)
 
     def use_workcell(self):

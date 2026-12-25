@@ -1,5 +1,6 @@
 """Send joint plans to the local or SSH-connected Quanta host."""
 
+import experience
 import argparse, json, math, re, subprocess, sys
 from pathlib import Path
 from planning import vector
@@ -63,6 +64,11 @@ def main():
     route.add_argument(
         "--local", action="store_true", help="Run on robot host without SSH"
     )
+    cli.add_argument("--task")
+    cli.add_argument("--task-description", help="Current task text for experience matching")
+    cli.add_argument("--observation", type=json.loads, help="Current workcell observations as JSON")
+    cli.add_argument("--setup")
+    cli.add_argument("--scene")
     job = cli.add_mutually_exclusive_group()
     job.add_argument(
         "--jog-deg",
@@ -112,6 +118,11 @@ def main():
             fields = line.split(maxsplit=2)
             if len(fields) < 2:
                 continue
+            if fields[1] == "experience_result" and not args.local:
+                try:
+                    experience.save(json.loads(fields[2]))
+                except (OSError, ValueError, IndexError, KeyError, TypeError) as exc:
+                    print("WARNING experience mirror", exc, file=sys.stderr)
             if fields[1] in ("end", "home_confirmed"):
                 completed = True
             if fields[1] != "ready":
@@ -138,6 +149,10 @@ def main():
                     print("exit", file=p.stdin, flush=True)
                     break
                 data = json.loads(Path(filename).read_text())
+            for key in ("task", "setup", "scene", "task_description", "observation"):
+                value = getattr(args, key)
+                if value:
+                    data[key] = value
             print(encode(data, line.strip()), file=p.stdin, flush=True)
             sent = True
     if one_shot and not completed:

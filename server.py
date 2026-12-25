@@ -1,4 +1,6 @@
 import sys
+import experience
+from uuid import uuid4
 import select
 import fcntl, json, signal, subprocess, threading, time
 import re
@@ -307,7 +309,21 @@ with ExitStack() as e:
 
     tracefile = e.enter_context((root / "logs/ticks.log").open("a"))
 
+    from settings import identify
+    try:
+        model = identify(sdk)
+        observed_profile = next((k for k, v in MODELS.items() if v == model), "unknown")
+        if observed_profile != cfg["profile"]:
+            observed_profile = "unknown"
+    except (ValueError, RuntimeError, grpc.RpcError, TimeoutError, AttributeError):
+        observed_profile = "unknown"
+    context = experience.Context(dict(cfg, profile=observed_profile))
+    current_run = None
+    session_id = uuid4().hex
+
     def log(*args):
+        if current_run is not None:
+            current_run.event(*args)
         print(time.time(), *args, flush=True)
 
     def grip(v):
@@ -465,7 +481,25 @@ with ExitStack() as e:
         plan = json.loads(line)
         if stopping.is_set():
             break
-        validate(plan, cfg)
-        sess.check()
-        if execute(plan):
-            break
+        current_run = experience.Execution(cfg, plan, session_id, context)
+        failure = None
+        try:
+            validate(plan, cfg)
+            try:
+                log("experience_match", json.dumps(current_run.lookup(), allow_nan=False))
+            except (ValueError, OSError, TypeError) as exc:
+                log("WARNING", "experience lookup", exc)
+            sess.check()
+            if execute(plan):
+                break
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            try:
+                case = current_run.finish(failure)
+                experience.save(case)
+                log("experience_result", json.dumps(case, allow_nan=False))
+            except (ValueError, OSError, TypeError) as exc:
+                print("WARNING experience save", exc, file=sys.stderr)
+            current_run = None

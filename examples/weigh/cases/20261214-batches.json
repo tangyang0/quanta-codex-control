@@ -3,6 +3,8 @@
   "recorded_at": "2026-12-14T15:52:31.318+00:00",
   "task": "weigh",
   "profile": "wheeled",
+  "scene": "original-20261214-batches",
+  "kind": "archive",
   "setup": "metals-1214",
   "outcome": "completed",
   "lesson": "第二批在六个相邻位置循环抓取，累计读数从 6.32 g 升至 11.02 g。各批平均取量不同，接近目标后缩小批次。第二批的 120 个参考路点保留在 reference.json 的 b2 中。",

@@ -11,6 +11,17 @@ from manipulation.plan import Segment
 from manipulation.transport import carry, line
 
 
+def _plan(segment):
+    plan = dict(segment.as_plan(), task="weigh")
+    keys = ("task_description", "observation") if (
+        segment.config.get("task_description") or segment.config.get("observation")
+    ) else ("setup", "scene")
+    for key in keys:
+        if key in segment.config:
+            plan[key] = segment.config[key]
+    return plan
+
+
 def batch(
     config,
     start,
@@ -71,7 +82,7 @@ def batch(
             carry(drop, next_hover, clearance_z=clearance_z, samples=samples),
             transit_mps,
         )
-    return plan.as_plan()
+    return _plan(plan)
 
 
 def trial(
@@ -86,7 +97,7 @@ def trial(
     plan.move("straddle", [above, contact], contact_mps)
     plan.grip("clamp", close)
     plan.move("testlift", [lifted], contact_mps)
-    return plan.as_plan()
+    return _plan(plan)
 
 
 def move_box(config, start, destination, *, clearance_z, speed, samples=14):
@@ -98,14 +109,14 @@ def move_box(config, start, destination, *, clearance_z, speed, samples=14):
         carry(here, destination, clearance_z=clearance_z, samples=samples),
         speed,
     )
-    return plan.as_plan()
+    return _plan(plan)
 
 
 def tilt(config, start, arc, *, speed, reverse=False):
     """Start from the observed level or poured endpoint. Keep inspection between turns."""
     plan = Segment(config, start, "right", "upright" if reverse else "tilt")
     plan.move(plan.name, arc[-2::-1] if reverse else arc[1:], speed)
-    return plan.as_plan()
+    return _plan(plan)
 
 
 def release(config, start, withdraw, *, opening, speed):
@@ -113,4 +124,4 @@ def release(config, start, withdraw, *, opening, speed):
     plan = Segment(config, start, "right", "release")
     plan.grip("release", opening)
     plan.move("withdraw", [withdraw], speed)
-    return plan.as_plan()
+    return _plan(plan)

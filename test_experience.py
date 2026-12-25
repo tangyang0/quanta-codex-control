@@ -40,7 +40,7 @@ class Experience(unittest.TestCase):
                 *station,
                 "completed",
                 "Confirmed on scale",
-                dict(batches=[[4, 8], [5, 18]]),
+                dict(batches=[[4, 8], [5, 18]]), device="202", scene="a",
                 root=tmp
             )
             record(
@@ -55,7 +55,7 @@ class Experience(unittest.TestCase):
             )
             self.assertEqual(len(recall(root=tmp)), 3)
             self.assertEqual(len(recall(*station, root=tmp)), 2)
-            prior = previous_runs("desktop", "aluminium-a", root=tmp)
+            prior = previous_runs("desktop", "aluminium-a", device="202", scene="a", root=tmp)
             self.assertEqual(prior, [[[4, 8], [5, 18]]])
             self.assertEqual(recommend(prior=prior)["picks"], 9)
             for profile, setup in [
@@ -63,7 +63,7 @@ class Experience(unittest.TestCase):
                 ("desktop", "b"),
                 ("desktop", None),
             ]:
-                self.assertFalse(previous_runs(profile, setup, root=tmp))
+                self.assertFalse(previous_runs(profile, setup, device="202", scene="a", root=tmp))
             shared = Path(tmp) / "examples/weigh/cases"
             shared.mkdir(parents=True)
             shutil.copy(first, shared)

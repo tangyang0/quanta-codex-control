@@ -4,8 +4,8 @@ import argparse
 import json
 import math
 import statistics
-from experience import recall
-from settings import MODELS, ROOT
+from experience import bound, match, record, scene_key, session_scope
+from settings import MODELS, ROOT, profile
 from . import led
 
 
@@ -36,15 +36,20 @@ def _yields(batches):
         previous = net
 
 
-def previous_runs(profile, setup, *, root=ROOT):
-    """Only pull compatible, completed cases with observed batch weights."""
-    if not profile or not setup:
-        return []
-    return [
-        c["facts"]["batches"]
-        for c in recall("weigh", profile, setup, root=root)
-        if c["outcome"] == "completed" and c["facts"].get("batches")
-    ]
+def previous_runs(profile, setup, *, device=None, scene=None, root=ROOT):
+    """Use only evidenced positive yields for the exact current station."""
+    prior = []
+    info = match("weigh", profile, setup, scene=scene, root=root)
+    for case in info["reusable"]:
+        batches = case["facts"].get("batches")
+        try:
+            if (isinstance(batches, list) and batches
+                    and all(type(n) is int and type(g) in (int, float) for n, g in batches)
+                    and all(y > 0 for y in _yields(batches))):
+                prior.append(batches)
+        except (ValueError, TypeError, OverflowError):
+            continue
+    return prior
 
 
 def recommend(batches=(), *, prior=(), target_g=20, tolerance_g=2):
@@ -114,6 +119,10 @@ def main():
         metavar=("COUNT", "NET_G"),
         help="Earlier completed batch in this run, cumulative net grams",
     )
+    cli.add_argument("--session", help="Use the scene from a mirrored execution receipt")
+    cli.add_argument("--device", help=argparse.SUPPRESS)
+    cli.add_argument("--scene", help="Revision of the observed setup")
+    cli.add_argument("--live", action="store_true", help="Archive a real weighing at its terminal decision")
     inputs = cli.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--stream", help="Front MJPEG or saved JPEG stream")
     inputs.add_argument("--readings", nargs=3, help="Current scale readings in grams")
@@ -131,20 +140,44 @@ def main():
         if args.stream is None
         else [led.read(g) for g in led.latest(args.stream, args.roi)]
     )
-    prior = previous_runs(args.profile, args.setup)
+    if args.live and not (args.profile or args.session):
+        cli.error("--live requires --profile or --session")
+    config = profile(name=args.profile) if args.profile else {}
+    scope = dict(profile=args.profile, setup=args.setup or config.get("setup"),
+                 scene=args.scene or config.get("scene"))
+    scope["scene"] = scene_key(scope["scene"])
+    if args.session:
+        try:
+            observed = session_scope(args.session, "weigh")
+        except ValueError as exc:
+            cli.error(str(exc))
+        if any(getattr(args, k) is not None and getattr(args, k) != v for k, v in observed.items()):
+            cli.error("Explicit context conflicts with the robot session")
+        scope = observed
+    prior = previous_runs(**scope)
+    batches = [(int(n), float(g)) for n, g in args.batch]
     decision = observe(
         readings,
         args.picks,
-        batches=[(int(n), float(g)) for n, g in args.batch],
+        batches=batches,
         prior=prior,
         tare_g=args.tare_g,
         spread_g=args.spread_g,
         target_g=args.target_g,
         tolerance_g=args.tolerance_g,
     )
+    if args.live and decision["action"] in ("in_range", "overweight", "inspect_pick"):
+        outcome = "completed" if decision["action"] == "in_range" else "partial"
+        record("weigh", **scope, outcome=outcome, kind="measurement",
+               lesson="称量阶段 " + decision["action"] + "。未确认转移结果。",
+               facts=dict(session=args.session, batches=[*batches, (args.picks, decision["net_g"])],
+                          stable_readings_g=readings, tare_g=args.tare_g,
+                          target_g=args.target_g, tolerance_g=args.tolerance_g))
     print(
         json.dumps(
-            dict(readings=readings, prior_runs=len(prior), **decision),
+            dict(readings=readings, prior_runs=len(prior),
+                 revalidate_yield=not prior and not args.picks,
+                 context_complete=bound(dict(task="weigh", **scope)), **decision),
             ensure_ascii=False,
         )
     )
