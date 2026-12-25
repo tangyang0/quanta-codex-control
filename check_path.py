@@ -11,7 +11,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 
 
-def check(node, request_data):
+def check(node, request_data, client=None):
     states = []
     subscription = node.create_subscription(
         JointState, "/joint_states", states.append, qos_profile_sensor_data
@@ -36,7 +36,8 @@ def check(node, request_data):
                 f"{side.capitalize()} arm changed during path validation"
             )
 
-    client = node.create_client(GetStateValidity, "/check_state_validity")
+    if client is None:
+        client = node.create_client(GetStateValidity, request_data.get("service", "/check_state_validity"))
     if not client.wait_for_service(timeout_sec=3):
         raise RuntimeError("MoveIt state validation is unavailable")
     request = GetStateValidity.Request()
@@ -60,10 +61,23 @@ def check(node, request_data):
 
 
 if __name__ == "__main__":
-    data = json.load(sys.stdin)
+    stream = "--stream" in sys.argv
     rclpy.init()
     node = rclpy.create_node("tare_replay_preflight")
     try:
+        if stream:
+            client = None
+            service = None
+            for line in sys.stdin:
+                data = json.loads(line)
+                if client is None:
+                    service = data["service"]
+                    client = node.create_client(GetStateValidity, service)
+                if data["service"] != service:
+                    raise RuntimeError("Validity service changed")
+                print(json.dumps({"checked": check(node, data, client)}), flush=True)
+            sys.exit(0)
+        data = json.load(sys.stdin)
         print(
             "Path checked with current joint feedback:",
             check(node, data),

@@ -91,6 +91,15 @@ def check(cmd,**kw):
         Path(os.environ['AUDIT']).write_text(json.dumps(data['positions']))
     record('MoveIt')
     if os.getenv('COLLISION')=='1':raise RuntimeError('collision')
+if os.getenv("TEST_WEIGH"):
+    import motion_audit
+    class Audit:
+        def __init__(self, cfg): pass
+        def check(self, start, positions):
+            assert len(positions) > 2
+            record('checked', len(positions))
+        def close(self): pass
+    motion_audit.SessionAudit = Audit
 subprocess.check_output=output
 subprocess.run=check
 subprocess.Popen=Mock(side_effect=AssertionError('no processes'))
@@ -323,6 +332,23 @@ class Workflow(unittest.TestCase):
             self.assertNotIn("device", c)
             self.assertEqual((c["profile"], c["task"], c["outcome"]), ("desktop", "sort", "completed"))
             self.assertTrue(c["facts"]["gaps"])
+
+    def test_desktop_turn_uses_one_audit_and_one_playback(self):
+        for rel in ("weigh203.py", "config/weigh203.json"):
+            shutil.copy(settings.ROOT / rel, self.root / rel)
+        (self.root / "config/desktop.local.json").write_text('{"weigh_policy":"desktop"}')
+        q = [0, .01, -.02, 0, 0, 0]
+        parts = [[name, [[.04, [x, *q[1:]]]]] for name, x in
+                 (("tilt25", .01), ("tilt55", .02), ("tilt75", .03))]
+        plan = dict(profile="desktop", name="pour", task="weigh", arm=1, start=q*2, parts=parts)
+        (self.root / "turn.json").write_text(json.dumps(plan))
+        r, calls = self.invoke(stdin="turn.json\nexit\n", TEST_WEIGH="1")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(calls.count("checked "), 1)
+        self.assertEqual(r.stdout.count(" action "), 1)
+        self.assertEqual(r.stdout.count(" tcp_speed "), 1)
+        self.assertIn("SetJointPositions right", calls)
+        self.assertNotIn("SetPosition ", calls)
 
     def test_refusal_keeps_interactive_session(self):
         (self.root / "p.json").write_text(

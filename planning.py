@@ -47,6 +47,12 @@ def ticks(dt):
     return int(np.ceil(dt * HZ - 1e-9))
 
 
+def tcp_distance(q, r, arm):
+    """Same conservative TCP travel estimate for path timing and wrist turns."""
+    points = np.array([fk(g, arm)[0] for g in np.linspace(q, r, 11)])
+    return 10 * np.linalg.norm(np.diff(points, axis=0), axis=1).max()
+
+
 def path(q, steps, bounds, motion=None):
     lower, upper = (vector(bounds[k], 6) for k in ("lower", "upper"))
     if np.any(lower >= upper):
@@ -70,12 +76,9 @@ def path(q, steps, bounds, motion=None):
         d = max(abs(r - q))
         if d < 1e-6:
             continue
-        p = np.array([fk(g, arm)[0] for g in np.linspace(q, r, 11)])
         dt = max(
             0.065,
-            10
-            * np.linalg.norm(np.diff(p, axis=0), axis=1).max()
-            / min(v, motion["tcp_mps"]),
+            tcp_distance(q, r, arm) / min(v, motion["tcp_mps"]),
             d / motion["joint_rad_s"],
         )
         out.extend(np.linspace(q, r, ticks(dt) + 1)[1:])

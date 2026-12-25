@@ -19,6 +19,9 @@ def _plan(segment):
     for key in keys:
         if key in segment.config:
             plan[key] = segment.config[key]
+    if segment.config.get("weigh_policy"):
+        from weigh203 import prepare
+        return prepare(plan, segment.config)
     return plan
 
 
@@ -100,9 +103,9 @@ def trial(
     return _plan(plan)
 
 
-def move_box(config, start, destination, *, clearance_z, speed, samples=14):
+def move_box(config, start, destination, *, clearance_z, speed, samples=14, returning=False):
     """Carry the held box to the level pose over the target or back to its seat."""
-    plan = Segment(config, start, "right", "move_box")
+    plan = Segment(config, start, "right", "return_box" if returning else "move_box")
     here = Pose.from_joints(plan.q, plan.arm)
     plan.move(
         "cross",
@@ -112,8 +115,15 @@ def move_box(config, start, destination, *, clearance_z, speed, samples=14):
     return _plan(plan)
 
 
-def tilt(config, start, arc, *, speed, reverse=False):
-    """Start from the observed level or poured endpoint. Keep inspection between turns."""
+def tilt(config, start, arc, *, speed=None, reverse=False):
+    """Submit the entire measured pivot arc in one block, with no gripper action."""
+    if len(arc) < 2:
+        raise ValueError("Need the aligned pose and at least one turn target")
+    if speed is None:
+        from weigh203 import POLICIES, speeds
+        if config.get("profile") != "desktop" or config.get("weigh_policy") not in POLICIES:
+            raise ValueError("Specify speed without a desktop weighing policy")
+        speed = speeds("upright" if reverse else "tilt", len(arc) - 1, 1)
     plan = Segment(config, start, "right", "upright" if reverse else "tilt")
     plan.move(plan.name, arc[-2::-1] if reverse else arc[1:], speed)
     return _plan(plan)

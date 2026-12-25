@@ -28,7 +28,7 @@ def vendor_home_command(shell, *args):
 
 
 def vendor_home(source, stopping, sdk):
-    command = vendor_home_command('exec python3 -u -c "$1"', source)
+    command = vendor_home_command('exec python3 -u -c "$1" "$2"', source, cfg["profile"])
     with subprocess.Popen(command, stdin=subprocess.PIPE) as child:
         deadline = time.monotonic() + 130.0
         while (
@@ -73,6 +73,9 @@ if (
 select_robot(sys.argv[2])
 cfg = profile(live=True)
 container(cfg, "tools")
+if cfg.get("planner") == "trajectory_planning":
+    from vendor_path import require_spacing
+    require_spacing(cfg)
 (root / "logs").mkdir(exist_ok=True)
 (Path.home() / ".dreamlabs").mkdir(exist_ok=True)
 PERIOD = 1 / HZ
@@ -264,29 +267,48 @@ with ExitStack() as e:
         trace = []
         history = [(start, positions[0])]
         cursor = 0
+        # Joint tracking thresholds in radians, selected by robot profile.
+        pause_at = np.full(12, 0.034 if cfg["profile"] == "desktop" else 0.033)
+        if cfg["profile"] == "desktop" and side == "Right":
+            pause_at[6 + 4] = 0.051
         while t < times[-1]:
             delay = deadline - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
             now = time.monotonic()
-            if stopping.is_set() or now - start > 2 * times[-1] + 6:
-                raise RuntimeError("Execution interrupted or tracking timed out")
+            if stopping.is_set():
+                raise RuntimeError("Execution interrupted")
+            if now - start > 2 * times[-1] + 6:
+                # Persist the last two seconds only after playback has stopped.
+                # history[0] is the initial pose, not a sent command.
+                if trace:
+                    window = min(len(trace), 2 * HZ)
+                    data = [
+                        dict(stamp=row[0], measured=row[1:7], sent=goal[sl].tolist(),
+                             progress=row[7], lag=row[8], rate=row[9], lead=row[10])
+                        for row, (_, goal) in zip(trace[-window:], history[-window:], strict=True)
+                    ]
+                    with (root / "logs/tracking.jsonl").open("a") as output:
+                        print(json.dumps(dict(time=time.time(), side=side, samples=data)), file=output)
+                raise RuntimeError("Tracking timed out")
             q = safe()
             # Compare feedback with the actual command history at the measured servo delay.
             while cursor + 1 < len(history) and history[cursor + 1][0] <= now - 0.090:
                 cursor += 1
-            lag = max(abs(history[cursor][1] - q))
+            errors = abs(history[cursor][1] - q)
+            lag = max(errors)
+            margin = float(np.min(pause_at - errors))
             lead = max(abs(last_goal - q))
             if lead > 0.125:
                 raise RuntimeError("Excessive command lead")
-            if lag > 0.065:
+            if lag > (0.080 if cfg.get("weigh_policy") == "weigh202" and cfg["profile"] == "desktop" else 0.066 if cfg["profile"] == "desktop" else 0.065):
                 raise RuntimeError(f"Arm did not track the trajectory ({lag:.3f} rad)")
             # Ease into the existing tracking hold instead of toggling at full speed.
             target_rate = max(
-                0.0, min(1.0, (0.033 - lag) / 0.010, (0.115 - lead) / 0.022)
+                0.0, min(1.0, margin / 0.010, (0.115 - lead) / 0.022)
             )
             rate = min(rate + 0.025, rate + 0.15 * (target_rate - rate))
-            if lag >= 0.033 or lead >= 0.115:
+            if margin <= 0 or lead >= 0.115:
                 rate = 0.0
             t = min(times[-1], t + rate * min(0.0075, now - last))
             last = now
@@ -306,6 +328,8 @@ with ExitStack() as e:
             file=tracefile,
             flush=True,
         )
+
+        return trace
 
     tracefile = e.enter_context((root / "logs/ticks.log").open("a"))
 
@@ -356,6 +380,21 @@ with ExitStack() as e:
             raise RuntimeError("close incomplete")
         return a
 
+    checker = None
+    weighing = cfg.get("weigh_policy") in ("desktop", "weigh202", "weigh203")
+    vendor_session = None
+    if weighing:
+        import weigh203
+        weigh203.check_policy(dict(cfg, profile=observed_profile))
+        if cfg.get("planner") == "trajectory_planning":
+            from vendor_path import PlannerSession
+            vendor_session = PlannerSession(cfg)
+            e.callback(vendor_session.close)
+        else:
+            from motion_audit import SessionAudit
+            checker = SessionAudit(cfg)
+            e.callback(checker.close)
+
     def execute(plan):
         global sl, side, j
         j = plan["arm"]
@@ -379,20 +418,38 @@ with ExitStack() as e:
             raise RuntimeError("Arm position differs from planned start")
         q = start[sl]
         arm = cfg["arms"][side.lower()]
+        if weighing and plan.get("task") == "weigh":
+            plan = dict(plan, parts=weigh203.motion_blocks(plan["parts"], q, arm))
+            validate(plan, cfg)
         audit = []
         parts = []
         seen = set()
+        vendor_paths = None
+        if cfg.get("planner") == "trajectory_planning":
+            from vendor_path import prepare
+            groups = []
+            for name, steps in plan["parts"]:
+                if name == "home":
+                    break
+                if isinstance(steps, list):
+                    groups.append(steps)
+            if groups:
+                vendor_paths = iter(prepare(cfg, start, side.lower(), groups, session=vendor_session))
         for name, steps in plan["parts"]:
             if name == "home":
                 container(cfg, "client")
                 parts.append((name, steps))
                 break
             if isinstance(steps, list):
+                if vendor_paths is not None:
+                    parts.append((name, next(vendor_paths)))
+                    continue
                 p = path(q, steps, arm, cfg["motion"])
                 q = p[-1]
                 a = np.tile(start, (len(p), 1))
                 a[:, sl] = p
-                for row in [*a[::6], a[-1]]:
+                stride = 2 if checker is not None else 6
+                for row in [*a[::stride], a[-1]]:
                     k = tuple(row.round(5))
                     if k not in seen:
                         audit.append(row.tolist())
@@ -402,7 +459,10 @@ with ExitStack() as e:
         if audit:
             from motion_audit import audit as audit_path
 
-            audit_path(cfg, start, audit)
+            if checker is None:
+                audit_path(cfg, start, audit)
+            else:
+                checker.check(start, audit)
         final_status = status(sdk)
         if (
             stopping.is_set()
@@ -415,29 +475,46 @@ with ExitStack() as e:
         if standby and final_status["safety"].get("fault_alerts"):
             log("WARNING", "SDK fault alerts", final_status["safety"]["fault_alerts"])
         log("begin", plan["name"], start.tolist())
-        for name, p in parts:
+        reports = []
+
+        def report_speeds():
+            for label, rows, targets in reports:
+                log("tcp_speed", label, json.dumps(weigh203.speed_report(rows, arm, targets)))
+
+        for index, (name, p) in enumerate(parts):
             log("action", name)
             if name == "home":
                 if max(abs(safe())) >= 0.44:
                     raise RuntimeError("Retract arms before Mode 9")
                 vendor_home((root / "home.py").read_text(), stopping, sdk)
-                log("home_confirmed", safe().tolist())
+                sess.check()
+                actual = safe()
+                if cfg["profile"] == "desktop" and (
+                    actual.shape != (12,) or not np.isfinite(actual).all()
+                    or max(abs(actual)) > 0.033
+                ):
+                    raise RuntimeError(f"双臂回零未到位: {actual.tolist()}")
+                log("home_confirmed", actual.tolist())
+                report_speeds()
                 return True
             if isinstance(p, np.ndarray):
                 measured = safe()
                 if max(abs(measured - p[0, 1:])) > 0.036:
                     raise RuntimeError("start deviation")
                 goal = p[-1, 1:]
-                play(p)
+                rows = play(p)
+                settle_rad = 0.020 if cfg["profile"] == "desktop" else 0.018
                 for _ in range(50):
-                    if max(abs(safe() - goal)) < 0.018:
+                    if max(abs(safe() - goal)) < settle_rad:
                         break
                     command(goal)
                     time.sleep(PERIOD)
                 actual = safe()
-                if max(abs(actual - goal)) > 0.032:
+                if max(abs(actual - goal)) > (0.040 if cfg["profile"] == "desktop" else 0.032):
                     raise RuntimeError("endpoint")
                 log("pose", name, actual.tolist(), logged_gaps())
+                if weighing and plan.get("task") == "weigh":
+                    reports.append((name, rows, [v for v, _ in plan["parts"][index][1]]))
             else:
                 try:
                     a = grip(p)
@@ -457,10 +534,13 @@ with ExitStack() as e:
                         or status(sdk)["safety"]["emergency_stop_active"] is not False
                     ):
                         raise
+                    if "SDK refused" in str(exc):
+                        log("FAILED", plan["name"], side, name, exc)
                     log("WARNING", side, name, exc)
                     log("incomplete", plan["name"], name)
                     return False
         log("end", plan["name"])
+        report_speeds()
 
     import secrets
 
@@ -481,6 +561,9 @@ with ExitStack() as e:
         plan = json.loads(line)
         if stopping.is_set():
             break
+        if weighing:
+            validate(plan, cfg)
+            plan = weigh203.prepare(plan, cfg)
         current_run = experience.Execution(cfg, plan, session_id, context)
         failure = None
         try:

@@ -11,6 +11,8 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 def warn_gripper_status(status):
     """Report gripper errors already present in the SDK status without polling."""
     health = status.get("health")
+    if isinstance(health, dict) and isinstance(health.get("component_health"), dict):
+        health = health["component_health"]
     if isinstance(health, dict):
         for key, value in health.items():
             state = value.get("status") if isinstance(value, dict) else value

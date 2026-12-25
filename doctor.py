@@ -45,8 +45,9 @@ def inspect_robot(c, full=False):
                     if device != "gripper":
                         raise
                     print("WARNING", key, exc)
+    vendor = c.get("planner") == "trajectory_planning"
     for role, services in [
-        ("tools", ["/check_state_validity"]),
+        ("tools", ["/quanta580/trajectory_planning" if vendor else "/check_state_validity"]),
         (
             "client",
             [
@@ -72,6 +73,9 @@ def inspect_robot(c, full=False):
             if service not in names:
                 raise RuntimeError("Not found: " + service)
             print("Found", service)
+    if vendor:
+        from vendor_path import require_spacing
+        require_spacing(c)
     if not full:
         return
     if c.get("camera_topics"):

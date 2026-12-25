@@ -18,7 +18,13 @@ HOME = EnumControllerMode.CONTROLLER_MODE_ROBOT_HOMING
 IDLE = EnumControllerMode.CONTROLLER_MODE_IDLE
 
 
-def main():
+def desktop_home(switch):
+    # Desktop console 203 waits for the synchronous service result on each leg.
+    switch(HOME, 90)
+    switch(IDLE, 30)
+
+
+def main(desktop=False):
     rclpy.init()
     node = rclpy.create_node("quanta_console_dual_arm_home")
     submitted = False
@@ -77,6 +83,11 @@ def main():
         switch_mode = node.create_client(
             SwitchControllerMode, MANAGER + "/switch_controller_mode"
         )
+        if desktop:
+            spin_until(switch_mode.service_is_ready, 5, "原厂模式切换服务不可用")
+            submitted = True
+            desktop_home(switch)
+            return 0
         at_home = node.create_client(RequestIsAtHome, MANAGER + "/is_robot_at_home")
         node.create_subscription(
             ModeControllerEnabledStatus,
@@ -111,4 +122,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(desktop=sys.argv[1:] == ["desktop"]))
